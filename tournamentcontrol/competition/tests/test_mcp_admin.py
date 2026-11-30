@@ -41,10 +41,14 @@ from tournamentcontrol.competition.models import (
 )
 from tournamentcontrol.competition.tests import factories
 from tournamentcontrol.competition.tests.test_mcp_integration import (
+    NO_LISTEN_CAPABILITIES,
     NOW,
     TZ,
     MCPFixtureMixin,
     _match,
+    listen_capabilities,
+    modern_headers,
+    modern_request,
 )
 
 # Build the servers before freezegun replaces ``datetime.date`` (see
@@ -3472,6 +3476,25 @@ class AdminMCPHTTPTests(AdminFixtureMixin, TestCase):
         self.send("tools/list")
         self.assert_http_403_forbidden()
         self.assertEqual(self.last_response.json()["error"], "forbidden")
+
+    def test_discover_does_not_offer_listen(self):
+        """
+        The view refuses ``subscriptions/listen``, so ``server/discover``
+        offers no list changes or subscriptions to listen for (issue #710).
+        """
+        self.login(self.staff)
+        request = modern_request("server/discover")
+        self.send(
+            request["method"],
+            request["params"],
+            id=request["id"],
+            headers=modern_headers(request["method"]),
+        )
+        self.assert_http_200_ok()
+        self.assertEqual(
+            listen_capabilities(self.last_response.json()["result"]["capabilities"]),
+            NO_LISTEN_CAPABILITIES,
+        )
 
     def test_tools_list(self):
         self.login(self.superuser)

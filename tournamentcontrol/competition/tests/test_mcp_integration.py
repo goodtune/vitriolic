@@ -26,7 +26,7 @@ from freezegun import freeze_time
 from test_plus import TestCase
 
 from tournamentcontrol.competition import mcp
-from tournamentcontrol.competition.mcp.admin import get_admin_server
+from tournamentcontrol.competition.mcp.admin import build_admin_server, get_admin_server
 from tournamentcontrol.competition.mcp.signals import mcp_request_handled
 from tournamentcontrol.competition.mcp.views import AdminMCPView, MCPView, asgi_receive
 from tournamentcontrol.competition.tests import factories
@@ -1237,6 +1237,25 @@ class MCPServerHTTPTests(MCPFixtureMixin, TestCase):
             "\n\n" + mcp.INSTRUCTIONS,
         )
 
+    def test_discover_does_not_offer_listen(self):
+        """
+        The view refuses ``subscriptions/listen``, so ``server/discover``
+        offers no list changes or subscriptions to listen for (issue #710).
+        """
+        self.post(
+            "mcp",
+            data=json.dumps(modern_request("server/discover")),
+            extra={
+                "content_type": "application/json",
+                "headers": modern_headers("server/discover"),
+            },
+        )
+        self.assert_http_200_ok()
+        self.assertEqual(
+            listen_capabilities(self.last_response.json()["result"]["capabilities"]),
+            NO_LISTEN_CAPABILITIES,
+        )
+
     def test_endpoint_only_speaks_mcp(self):
         # GET is the transport's server-to-client stream and DELETE ends a
         # session; a stateless server offers neither, and answering them
@@ -1514,6 +1533,65 @@ class SensitiveArgumentsTests(TestCase):
 #: The protocol version whose clients send ``subscriptions/listen``.
 MODERN = "2026-07-28"
 
+#: What ``listen_capabilities`` reports for a server that cannot be listened
+#: to: it offers tools, resources and prompts, but no list changes and no
+#: resource subscriptions, so a client refetches instead (issue #710).
+NO_LISTEN_CAPABILITIES = {
+    "tools": True,
+    "resources": True,
+    "prompts": True,
+    "tools.listChanged": False,
+    "resources.listChanged": False,
+    "resources.subscribe": False,
+    "prompts.listChanged": False,
+}
+
+
+def listen_capabilities(capabilities):
+    """
+    Which capability objects a ``server/discover`` answer offers, and the
+    flags in them that only a ``subscriptions/listen`` stream can deliver.
+    A flag that is left out counts as ``False``.
+    """
+    tools = capabilities.get("tools", {})
+    resources = capabilities.get("resources", {})
+    prompts = capabilities.get("prompts", {})
+    return {
+        "tools": "tools" in capabilities,
+        "resources": "resources" in capabilities,
+        "prompts": "prompts" in capabilities,
+        "tools.listChanged": tools.get("listChanged", False),
+        "resources.listChanged": resources.get("listChanged", False),
+        "resources.subscribe": resources.get("subscribe", False),
+        "prompts.listChanged": prompts.get("listChanged", False),
+    }
+
+
+def modern_request(method, params=None, id=7):
+    """A JSON-RPC request for ``method`` from a 2026-07-28 client."""
+    return {
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": method,
+        "params": {
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": MODERN,
+                "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "1"},
+                "io.modelcontextprotocol/clientCapabilities": {},
+            },
+            **(params or {}),
+        },
+    }
+
+
+def modern_headers(method):
+    """The HTTP headers a 2026-07-28 client sends with ``method``."""
+    return {
+        "Accept": "application/json, text/event-stream",
+        "MCP-Protocol-Version": MODERN,
+        "Mcp-Method": method,
+    }
+
 
 @contextmanager
 def deadline(seconds):
@@ -1543,35 +1621,18 @@ class MCPStreamTests(TestCase):
     serve a stream that lasts until the client goes away (issue #637).
     """
 
-    def answer(self, view_class, url_name, method, params=None):
-        """What ``view_class`` answers to ``method`` from a 2026-07-28 client."""
-        payload = {
-            "jsonrpc": "2.0",
-            "id": 7,
-            "method": method,
-            "params": {
-                "_meta": {
-                    "io.modelcontextprotocol/protocolVersion": MODERN,
-                    "io.modelcontextprotocol/clientInfo": {
-                        "name": "test",
-                        "version": "1",
-                    },
-                    "io.modelcontextprotocol/clientCapabilities": {},
-                },
-                **(params or {}),
-            },
-        }
+    def answer(self, view_class, url_name, method, params=None, server=None):
+        """
+        What ``view_class`` answers to ``method`` from a 2026-07-28 client.
+        ``server``, if given, is served instead of the view's own.
+        """
         request = RequestFactory().post(
             self.reverse(url_name),
-            data=json.dumps(payload),
+            data=json.dumps(modern_request(method, params)),
             content_type="application/json",
-            headers={
-                "Accept": "application/json, text/event-stream",
-                "MCP-Protocol-Version": MODERN,
-                "Mcp-Method": method,
-            },
+            headers=modern_headers(method),
         )
-        view = view_class()
+        view = view_class(server=server)
         view.setup(request)
         # Not asyncio.run, which would wait for a task that never ends.
         loop = asyncio.new_event_loop()
@@ -1600,6 +1661,25 @@ class MCPStreamTests(TestCase):
                 answer = self.answer(view_class, url_name, "server/discover")
                 capabilities = answer["result"]["capabilities"]
                 self.assertEqual(capabilities["tools"], {"listChanged": False})
+                self.assertEqual(
+                    listen_capabilities(capabilities), NO_LISTEN_CAPABILITIES
+                )
+
+    def test_discover_of_a_built_server_does_not_offer_listen(self):
+        """
+        A project may build its own servers, one per request, and serve them
+        with ``MCPView.as_view(server=...)`` instead of the shared ones
+        (issue #710).
+        """
+        for build in (mcp.build_server, build_admin_server):
+            with self.subTest(build=build.__name__):
+                server = build(name="built", instructions="A project's server.")
+                # As MCPView.as_view(server=server) builds it for each request.
+                answer = self.answer(MCPView, "mcp", "server/discover", server=server)
+                self.assertEqual(
+                    listen_capabilities(answer["result"]["capabilities"]),
+                    NO_LISTEN_CAPABILITIES,
+                )
 
     def test_receive_waits_for_the_response_then_disconnects(self):
         async def exchange():
