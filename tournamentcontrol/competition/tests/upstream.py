@@ -23,6 +23,13 @@ FIXTURES = Path(__file__).parent / "fixtures" / "mysideline"
 REVOLUTIONISE_CAPTURE = (
     Path(__file__).parent / "fixtures" / "revolutionise-2026-10-05.zip"
 )
+# A later capture of the same organisation, after the site moved each
+# fixture's date and time into a ``col-md-7`` column. The earlier one is kept
+# so that both layouts stay tested. Only the CCHA Indoor 2026 competition was
+# still published, so this one holds that competition alone.
+REVOLUTIONISE_CAPTURE_2026_11 = (
+    Path(__file__).parent / "fixtures" / "revolutionise-2026-11-30.zip"
+)
 
 # Association 299999 is the NSW State Cup; its 2025 competitions were
 # captured in full (21 competitions, ~950 matches) as a representative
@@ -38,6 +45,7 @@ STATE_CUP_SEASON_URL = urlunsplit(
 # was captured in full from the public pages.
 CCHA_URL = "https://www.revolutionise.com.au/ccha/games"
 CCHA_MENS_URL = "https://www.revolutionise.com.au/ccha/games/25527"
+CCHA_INDOOR_URL = "https://www.revolutionise.com.au/ccha/games/27681"
 
 
 class FakeResponse:
@@ -141,12 +149,12 @@ def state_cup_session(renames=None):
     return session
 
 
-def ccha_session(renames=None):
+def ccha_session(renames=None, capture=REVOLUTIONISE_CAPTURE):
     """
     A :class:`FakeSession` serving the captured Central Coast Hockey pages.
 
-    Every page in :data:`REVOLUTIONISE_CAPTURE` is served at the URL the
-    archive's ``capture.txt`` maps it to. ``renames`` substitutes names in
+    Every page in ``capture`` (by default :data:`REVOLUTIONISE_CAPTURE`) is
+    served at the URL the archive's ``capture.txt`` maps it to. ``renames`` substitutes names in
     the served HTML, as :func:`state_cup_session` does, to play back an
     upstream rename.
     """
@@ -156,15 +164,15 @@ def ccha_session(renames=None):
             text = re.sub(rf"(?<!\w){re.escape(before)}(?!\w)", after, text)
         return text
 
-    if not zipfile.is_zipfile(REVOLUTIONISE_CAPTURE):
+    if not zipfile.is_zipfile(capture):
         # A Git LFS pointer file is what a checkout without LFS leaves here.
         raise RuntimeError(
-            f"{REVOLUTIONISE_CAPTURE} is not a ZIP archive; run `git lfs pull` "
+            f"{capture} is not a ZIP archive; run `git lfs pull` "
             "to fetch the captured revolutioniseSPORT pages"
         )
 
     session = FakeSession()
-    with zipfile.ZipFile(REVOLUTIONISE_CAPTURE) as archive:
+    with zipfile.ZipFile(capture) as archive:
         manifest = archive.read("capture.txt").decode("utf-8")
         for line in manifest.splitlines():
             line = line.strip()
