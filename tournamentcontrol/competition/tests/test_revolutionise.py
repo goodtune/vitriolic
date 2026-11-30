@@ -12,6 +12,7 @@ from datetime import date, time
 from unittest import mock
 from zoneinfo import ZoneInfo
 
+from bs4 import BeautifulSoup
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.test import TransactionTestCase
@@ -32,9 +33,12 @@ from tournamentcontrol.competition.models import (
 )
 from tournamentcontrol.competition.tests import factories
 from tournamentcontrol.competition.tests.upstream import (
+    CCHA_INDOOR_URL,
     CCHA_MENS_URL,
     CCHA_URL,
+    REVOLUTIONISE_CAPTURE_2026_11,
     FakeResponse,
+    FakeSession,
     ccha_session,
 )
 from tournamentcontrol.competition.upstream import (
@@ -50,6 +54,7 @@ from tournamentcontrol.competition.upstream.backends.revolutionise import (
     RevolutioniseBackend,
     RevolutioniseClient,
     RevolutioniseURL,
+    _parse_fixture,
     infer_ladder_template,
 )
 from tournamentcontrol.competition.upstream.base import USER_AGENT
@@ -69,6 +74,11 @@ GOSFORD = "revolutionise:405375"
 # The CCHA Mens Competition had been played to its Grand Final when the
 # pages were captured.
 CAPTURED_AT = "2026-10-05 14:00:00+11:00"
+# The CCHA Indoor 2026 competition was at its eighth round of ten when the
+# site's current layout was captured.
+CAPTURED_2026_11_AT = "2026-11-30 21:30:00+11:00"
+INDOOR_INTERMEDIATE = "revolutionise:27681/30193"
+ROUND_PAGE_URL = "https://www.revolutionise.com.au/ccha/games/27681/30193/round/8"
 
 
 class URLTests(TestCase):
@@ -393,6 +403,213 @@ class ClientTests(TestCase):
             self.client.get_round(self.url, 25527, 3741, 1)
 
 
+def fixture_card(*columns, game_id=2679268):
+    """
+    A fixture card of a round page, as the site renders it, with
+    ``columns`` (the date and venue columns, as HTML) in place of the
+    card's first row.
+    """
+    return BeautifulSoup(
+        f"""
+        <div class="card card-hover mb-4"><div class="card-body font-size-sm">
+          <div class="row align-items-center">
+            <div class="col-lg-4"><div class="row align-items-center">
+              {"".join(columns)}
+            </div></div>
+            <div class="col-lg-3 pb-3 pb-lg-0 text-center">
+              <a href="https://www.revolutionise.com.au/ccha/games/team/27681/445976">Purple Pirates</a>
+              <div><b>4 - 1</b></div>
+              <a href="https://www.revolutionise.com.au/ccha/games/team/27681/446116">Flightless Eagles</a>
+            </div>
+            <div class="col-md pb-3 pb-lg-0 text-center text-lg-center">
+              <a href="https://www.revolutionise.com.au/ccha/game/{game_id}">Details</a>
+            </div>
+          </div>
+        </div></div>
+        """,
+        "html.parser",
+    ).find("div", class_="card-hover")
+
+
+def venue_column(field=""):
+    return (
+        '<div class="col-md pb-3 pb-lg-0 text-center text-md-right text-lg-left">'
+        '<a href="https://www.revolutionise.com.au/ccha/venues/27681/73377">'
+        f"Hawkesbury Brewing Co</a><div>{field}</div></div>"
+    )
+
+
+def date_column(width, text):
+    classes = "col-md" if width is None else f"col-md-{width}"
+    return f'<div class="{classes} pb-3 pb-lg-0 text-center text-md-left">{text}</div>'
+
+
+class FixtureParsingTests(TestCase):
+    """Where a fixture card's date and time are read from."""
+
+    def parse(self, *columns):
+        return _parse_fixture(fixture_card(*columns), ROUND_PAGE_URL)
+
+    def test_date_column_with_a_width(self):
+        # The layout since November 2026: the date column is ``col-md-7``
+        # and only the venue column is a plain ``col-md``.
+        fixture = self.parse(
+            date_column(7, "Mon 30 Nov 2026<br/>18:35"), venue_column()
+        )
+        self.assertEqual(
+            (fixture.date, fixture.time), (date(2026, 11, 30), time(18, 35))
+        )
+        self.assertEqual(
+            (fixture.game_id, fixture.venue_id, fixture.venue_name),
+            (2679268, 73377, "Hawkesbury Brewing Co"),
+        )
+        self.assertEqual((fixture.home_score, fixture.away_score), (4, 1))
+
+    def test_date_column_without_a_width(self):
+        # The layout of the October 2026 capture.
+        fixture = self.parse(
+            date_column(None, "Thu 15 Oct 2026<br/>18:15"), venue_column()
+        )
+        self.assertEqual(
+            (fixture.date, fixture.time), (date(2026, 10, 15), time(18, 15))
+        )
+
+    def test_venue_column_first(self):
+        fixture = self.parse(
+            venue_column(), date_column(5, "Mon 30 Nov 2026<br/>18:35")
+        )
+        self.assertEqual(
+            (fixture.date, fixture.time), (date(2026, 11, 30), time(18, 35))
+        )
+        self.assertEqual(fixture.venue_name, "Hawkesbury Brewing Co")
+
+    def test_no_dated_column(self):
+        # A game not yet scheduled. The digits in the field's name are not
+        # a kick-off time: the time is read only from the dated column.
+        fixture = self.parse(date_column(7, "TBA"), venue_column(field="Court 10:30"))
+        self.assertEqual((fixture.date, fixture.time), (None, None))
+        self.assertEqual(fixture.field, "Court 10:30")
+        fixture = self.parse(venue_column(field="Court 10:30"))
+        self.assertEqual((fixture.date, fixture.time), (None, None))
+
+    def test_twelve_and_twenty_four_hour_times(self):
+        self.assertEqual(
+            [
+                self.parse(
+                    date_column(7, f"Mon 30 Nov 2026<br/>{at}"), venue_column()
+                ).time
+                for at in ("8:00AM", "6:30PM", "12:15PM", "20:00")
+            ],
+            [time(8, 0), time(18, 30), time(12, 15), time(20, 0)],
+        )
+
+
+def round_page(heading_date, *cards):
+    """A round page holding ``cards``, its heading dated ``heading_date``."""
+    return (
+        "<html><body><main><div class='card box-shadow-lg'>"
+        "<div class='p-4 border-bottom'><div class='mb-4 mb-lg-0'>"
+        "<h2 class='h4 mb-0'>CCHA Indoor 2026 · Intermediate · Round 8</h2>"
+        f"{heading_date}</div></div>"
+        f"<div class='p-4'>{''.join(str(card) for card in cards)}</div>"
+        "</div></main></body></html>"
+    )
+
+
+class RoundGuardTests(TestCase):
+    """A dated round none of whose fixtures has a date is not trusted."""
+
+    def setUp(self):
+        super().setUp()
+        self.session = FakeSession()
+        self.client = RevolutioniseClient(session=self.session)
+        self.url = RevolutioniseURL(CCHA_INDOOR_URL)
+
+    def serve(self, page):
+        self.session.handlers[ROUND_PAGE_URL] = lambda m, u, k: FakeResponse(
+            text=page, content_type="text/html"
+        )
+
+    def dated(self, game_id, at="18:35"):
+        return fixture_card(
+            date_column(7, f"Mon 30 Nov 2026<br/>{at}"), venue_column(), game_id=game_id
+        )
+
+    def undated(self, game_id):
+        # The date column under a class the parser does not know.
+        return fixture_card(
+            '<div class="col-lg-7">Mon 30 Nov 2026<br/>18:35</div>',
+            venue_column(),
+            game_id=game_id,
+        )
+
+    def test_dated_round_without_any_fixture_date_is_an_error(self):
+        self.serve(round_page("Mon 30 Nov 2026", self.undated(1), self.undated(2)))
+        with self.assertRaisesMessage(UpstreamResponseError, ROUND_PAGE_URL):
+            self.client.get_round(self.url, 27681, 30193, 8)
+
+    def test_one_undated_fixture_is_kept(self):
+        self.serve(
+            round_page(
+                "Mon 30 Nov 2026",
+                self.dated(1),
+                fixture_card(date_column(7, "TBA"), venue_column(), game_id=2),
+                self.dated(3, at="19:10"),
+            )
+        )
+        detail = self.client.get_round(self.url, 27681, 30193, 8)
+        self.assertEqual(
+            [(f.game_id, f.date, f.time) for f in detail.fixtures],
+            [
+                (1, date(2026, 11, 30), time(18, 35)),
+                (2, None, None),
+                (3, date(2026, 11, 30), time(19, 10)),
+            ],
+        )
+
+    def test_undated_round_without_fixture_dates_is_kept(self):
+        # A round the organisation has not scheduled yet, eg. a final.
+        self.serve(round_page("", self.undated(1), self.undated(2)))
+        detail = self.client.get_round(self.url, 27681, 30193, 8)
+        self.assertEqual(detail.dates, ())
+        self.assertEqual(
+            [(f.game_id, f.date, f.time) for f in detail.fixtures],
+            [(1, None, None), (2, None, None)],
+        )
+
+
+class CurrentLayoutClientTests(TestCase):
+    """Parsing of the pages captured after the November 2026 layout change."""
+
+    def setUp(self):
+        super().setUp()
+        self.session = ccha_session(capture=REVOLUTIONISE_CAPTURE_2026_11)
+        self.client = RevolutioniseClient(session=self.session)
+        self.url = RevolutioniseURL(CCHA_INDOOR_URL)
+
+    def test_round(self):
+        detail = self.client.get_round(self.url, 27681, 30193, 8)
+        self.assertEqual(detail.dates, (date(2026, 11, 30),))
+        self.assertEqual(
+            [(f.game_id, f.date, f.time) for f in detail.fixtures],
+            [
+                (2679268, date(2026, 11, 30), time(18, 35)),
+                (2679271, date(2026, 11, 30), time(19, 10)),
+                (2679270, date(2026, 11, 30), time(19, 50)),
+                (2679269, date(2026, 11, 30), time(20, 30)),
+            ],
+        )
+        first = detail.fixtures[0]
+        self.assertEqual(
+            (first.venue_id, first.venue_name), (73377, "Hawkesbury Brewing Co")
+        )
+        self.assertEqual(
+            (first.home_team_name, first.away_team_name),
+            ("Purple Pirates", "Flightless Eagles"),
+        )
+        self.assertEqual((first.home_score, first.away_score), (4, 1))
+
+
 class InferenceTests(TestCase):
     def row(self, team_id, points, **counts):
         return LadderRow(
@@ -708,6 +925,72 @@ class SyncTests(TestCase):
         self.assertEqual(len(result.warnings), 1)
         self.assertIn("no ladder", result.warnings[0])
         self.assertIn(MENS_DIV_1, result.warnings[0])
+
+
+class CurrentLayoutSyncTests(TestCase):
+    """Synchronisation from the pages in the November 2026 layout."""
+
+    def setUp(self):
+        super().setUp()
+        self.season = factories.SeasonFactory.create(
+            title="Indoor 2026",
+            timezone=SYDNEY,
+            competition__title="Central Coast Hockey",
+            competition__upstream_url=CCHA_URL,
+            upstream_url=CCHA_INDOOR_URL,
+        )
+        self.session = ccha_session(capture=REVOLUTIONISE_CAPTURE_2026_11)
+        self.revolutionise = RevolutioniseClient(session=self.session)
+
+    def sync(self):
+        with freeze_time(CAPTURED_2026_11_AT):
+            return synchronise_season(self.season, self.revolutionise)
+
+    def kick_offs(self):
+        return list(
+            Match.objects.order_by("pk").values_list("pk", "date", "time", "datetime")
+        )
+
+    def test_every_fixture_is_dated(self):
+        result = self.sync()
+        self.assertEqual(result.created["match"], 110)
+        self.assertEqual(Match.objects.filter(is_bye=False).count(), 100)
+        self.assertEqual(
+            Match.objects.filter(is_bye=False, date__isnull=True).count(), 0
+        )
+        self.assertEqual(
+            Match.objects.filter(is_bye=False, time__isnull=True).count(), 0
+        )
+        played = Match.objects.get(upstream_id="revolutionise:2679268")
+        self.assertEqual(played.stage.division.upstream_id, INDOOR_INTERMEDIATE)
+        self.assertEqual((played.date, played.time), (date(2026, 11, 30), time(18, 35)))
+        self.assertEqual(played.datetime.astimezone(SYDNEY).hour, 18)
+
+    def test_stored_kick_offs_survive_a_sync(self):
+        self.sync()
+        before = self.kick_offs()
+        result = self.sync()
+        self.assertEqual(result.updated, {})
+        self.assertEqual(self.kick_offs(), before)
+
+    def test_unreadable_round_changes_nothing(self):
+        # Should the site move the date column again, the round's fixtures
+        # have no date while its heading has one: the sync stops and no
+        # stored kick-off is cleared.
+        self.sync()
+        before = self.kick_offs()
+        url = RevolutioniseURL(CCHA_INDOOR_URL).round_url(27681, 30193, 8)
+        original = self.session.handlers[url]
+
+        def moved(method, url, kwargs):
+            response = original(method, url, kwargs)
+            response.text = response.text.replace('"col-md-7 ', '"col-lg-7 ')
+            return response
+
+        self.session.handlers[url] = moved
+        with self.assertRaisesMessage(UpstreamResponseError, url):
+            self.sync()
+        self.assertEqual(self.kick_offs(), before)
 
 
 class AdminTests(WarmCachesMixin, TestCase):
