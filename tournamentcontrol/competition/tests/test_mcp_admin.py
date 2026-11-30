@@ -197,6 +197,118 @@ class NarrowingToolTests(AdminFixtureMixin, TestCase):
 
 
 @freeze_time(NOW)
+@override_settings(ROOT_URLCONF="vitriolic.urls")
+class NarrowingToolHTTPTests(AdminFixtureMixin, TestCase):
+    """
+    ``recent_events`` and ``upcoming_events`` called over JSON-RPC through
+    ``AdminMCPView`` as a staff user give the same events as the public
+    server through ``MCPView``, plus the seasons only the admin server sees
+    (#711, first fixed by #642).
+    """
+
+    def call(self, url_name, tool, **arguments):
+        payload = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": tool, "arguments": arguments},
+        }
+        self.post(
+            url_name,
+            data=json.dumps(payload),
+            extra={
+                "content_type": "application/json",
+                "HTTP_ACCEPT": "application/json, text/event-stream",
+            },
+        )
+        self.assert_http_200_ok()
+        result = self.last_response.json()["result"]
+        self.assertEqual(result["isError"], False, result["content"])
+        return result["structuredContent"]
+
+    def compare(self, tool, **arguments):
+        self.login(self.staff)
+        admin = self.call("mcp-admin", tool, **arguments)
+        public = self.call("mcp", tool, **arguments)
+        self.assertEqual(admin["today"], public["today"])
+        self.assertEqual(admin["days"], public["days"])
+        # Each public event is on the admin server in the same shape. Only
+        # the counts may differ, because administrators see draft divisions.
+        admin_events = {e["season"]["id"]: e for e in admin["events"]}
+        for event in public["events"]:
+            with self.subTest(event=event["title"]):
+                admin_event = admin_events.get(event["season"]["id"], {})
+                counts = ("division_count", "match_count")
+                self.assertEqual(
+                    {k: v for k, v in admin_event.items() if k not in counts},
+                    {k: v for k, v in event.items() if k not in counts},
+                )
+        return admin, public
+
+    def counts(self, result):
+        return [
+            (e["title"], e["division_count"], e["match_count"])
+            for e in result["events"]
+        ]
+
+    def test_upcoming_events(self):
+        admin, public = self.compare("upcoming_events", days=365)
+        self.assertEqual(
+            [(e["title"], e["status"]) for e in public["events"]],
+            [
+                ("European Championships 2026", "in_progress"),
+                ("World Cup 2027", "upcoming"),
+            ],
+        )
+        self.assertEqual(
+            [(e["title"], e["status"]) for e in admin["events"]],
+            # The admin server also sees the disabled competition.
+            [
+                ("European Championships 2026", "in_progress"),
+                ("Old Series 2026", "upcoming"),
+                ("World Cup 2027", "upcoming"),
+            ],
+        )
+        self.assertEqual(
+            self.counts(public),
+            [("European Championships 2026", 2, 8), ("World Cup 2027", 1, 1)],
+        )
+        # The draft Mixed Open division and its match are counted too.
+        self.assertEqual(
+            self.counts(admin),
+            [
+                ("European Championships 2026", 3, 9),
+                ("Old Series 2026", 1, 1),
+                ("World Cup 2027", 1, 1),
+            ],
+        )
+
+    def test_recent_events(self):
+        admin, public = self.compare("recent_events")
+        expected = [
+            ("European Championships 2026", "in_progress", "2026-07-19"),
+            ("Nationals 2026", "finished", "2026-06-20"),
+        ]
+        for name, result in (("admin", admin), ("public", public)):
+            with self.subTest(server=name):
+                self.assertEqual(
+                    [
+                        (e["title"], e["status"], e["last_match_date"])
+                        for e in result["events"]
+                    ],
+                    expected,
+                )
+        self.assertEqual(
+            self.counts(public),
+            [("European Championships 2026", 2, 8), ("Nationals 2026", 1, 1)],
+        )
+        self.assertEqual(
+            self.counts(admin),
+            [("European Championships 2026", 3, 9), ("Nationals 2026", 1, 1)],
+        )
+
+
+@freeze_time(NOW)
 class PermissionTests(AdminFixtureMixin, TestCase):
     def test_anonymous_and_non_staff_are_refused(self):
         message = "The competition administration tools require a signed-in staff user."
