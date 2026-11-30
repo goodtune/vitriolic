@@ -522,7 +522,7 @@ class DisplayTests(ScoreboardFixture):
         self.assertIn(
             'class="scoreboard display" data-signals__ifmissing="{board: \'display\'}" '
             'data-indicator="connected" '
-            f"data-effect=\"@get('{events_url}', {{retryMaxCount: 1000}})\"",
+            f"data-init=\"@get('{events_url}', {{retryMaxCount: 1000}})\"",
             content,
         )
         self.assertIn(
@@ -1178,7 +1178,7 @@ class CustomTemplateTests(ScoreboardFixture):
             # What every scoreboard page needs, whatever it looks like.
             'class="mine display" data-signals__ifmissing="{board: \'display\'}" '
             'data-indicator="connected" '
-            f"data-effect=\"@get('{events_url}', {{retryMaxCount: 1000}})\"",
+            f"data-init=\"@get('{events_url}', {{retryMaxCount: 1000}})\"",
             '<script src="/static/tournamentcontrol/competition/compops/scoreboard.js">'
             "</script>",
         ):

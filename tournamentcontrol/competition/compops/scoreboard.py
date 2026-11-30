@@ -537,7 +537,7 @@ def plain_context(context):
     # What every scoreboard page needs, whatever it looks like.
     plain["attrs"] = format_html(
         'data-signals__ifmissing="{{board: \'{}\'}}" data-indicator="connected" '
-        "data-effect=\"@get('{}', {{retryMaxCount: 1000}})\"",
+        "data-init=\"@get('{}', {{retryMaxCount: 1000}})\"",
         context["variant"],
         context["events_url"],
     )

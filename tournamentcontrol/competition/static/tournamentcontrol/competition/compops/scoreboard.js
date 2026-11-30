@@ -10,6 +10,11 @@
  * The page's own clock may be wrong, so the server sends its time too, with
  * each rendering (data-now) and every few seconds down the event stream
  * (sync), and the script counts in the server's time.
+ *
+ * The clock is drawn when what it shows is due to change, and not between:
+ * once a second, or ten times in a period's last minute. It is drawn again,
+ * before the next frame is painted, whenever the page is changed under it,
+ * as a live update does.
  */
 (function () {
   "use strict";
@@ -27,48 +32,97 @@
     if (moment.index === null) {
       return LABELS[moment.kind];
     }
-    try {
-      var names = JSON.parse(data.names || "[]");
-      if (typeof names[moment.index] === "string") {
-        return names[moment.index];
-      }
-    } catch (error) {
-      // A template that left the names out gets the plain ones.
+    // A template that left the names out gets the plain ones.
+    var names = listOf("names", data.names);
+    if (names && typeof names[moment.index] === "string") {
+      return names[moment.index];
     }
     return moment.kind === "break" ? "Break" : "Period " + moment.period;
   }
+
+  // The page's time, from a clock that only runs forward: the time of day
+  // (Date.now) is moved about when the device sets its clock.
+  function pageNow() {
+    return performance.timeOrigin + performance.now();
+  }
+
   // How far the server's time is ahead of the page's. Each time the server
   // says its time, the saying took a moment to arrive, so it reads early by
-  // that much: of the last few, the largest difference is nearest the truth.
-  // Only the last few count, so a page clock that drifts is followed.
-  var SAMPLES = 6;
+  // that much: of the sayings of the last two minutes, the largest
+  // difference is nearest the truth. Older ones are forgotten, so a page
+  // clock that drifts is followed.
+  var WINDOW = 120000;
   var samples = [];
-  var offset = null;
+  var target = null;
   var seen = null;
 
+  // The difference the clock is counted with. It follows the best estimate
+  // at a twentieth of the clock's own speed, so that a better estimate does
+  // not make the clock stall or skip; a clock that is far out is put right
+  // at once.
+  var SLEW = 0.05;
+  var FAR = 2000;
+  var offset = null;
+  var slewed = null;
+
   function sync(serverNow) {
-    samples.push(Number(serverNow) - Date.now());
-    if (samples.length > SAMPLES) {
+    var at = pageNow();
+    samples.push([at, Number(serverNow) - at]);
+    while (samples.length > 1 && at - samples[0][0] > WINDOW) {
       samples.shift();
     }
-    offset = Math.max.apply(null, samples);
-    return offset;
+    target = samples[0][1];
+    for (var index = 1; index < samples.length; index++) {
+      target = Math.max(target, samples[index][1]);
+    }
+    return target;
+  }
+
+  // The server's time now, as nearly as the page can tell.
+  function serverTime() {
+    var at = pageNow();
+    if (target === null) {
+      return at;
+    }
+    var gap = target - (offset === null ? target : offset);
+    var reach = slewed === null ? 0 : (at - slewed) * SLEW;
+    if (offset === null || Math.abs(gap) > FAR || Math.abs(gap) <= reach) {
+      offset = target;
+    } else {
+      offset += gap > 0 ? reach : -reach;
+    }
+    slewed = at;
+    return at + offset;
   }
 
   var last = null;
   var audio = null;
 
+  // A list the server wrote as JSON in an attribute of #sb-clock. It is
+  // read again only when the attribute changes, not at every tick.
+  var parsed = {};
+
+  function listOf(name, text) {
+    var known = parsed[name];
+    if (!known || known.text !== text) {
+      var list = null;
+      try {
+        list = JSON.parse(text || "null");
+      } catch (error) {
+        // A template that left the list out, or wrote it wrongly.
+      }
+      known = parsed[name] = { text: text, list: Array.isArray(list) ? list : null };
+    }
+    return known.list;
+  }
+
   // The periods and breaks, as the server lists them (data-phases): a break
   // need not be as long as the next, half time for one. A template that
   // left the list out gets breaks that are all the same.
   function phasesOf(data) {
-    try {
-      var listed = JSON.parse(data.phases || "null");
-      if (Array.isArray(listed) && listed.length) {
-        return listed;
-      }
-    } catch (error) {
-      // Counted from the numbers below.
+    var listed = listOf("phases", data.phases);
+    if (listed && listed.length) {
+      return listed;
     }
     var periods = Number(data.periods);
     var period = Number(data.period);
@@ -163,13 +217,42 @@
   // loads itself again.
   var drawnBy = null;
 
+  // How long until the clock shows something else, in milliseconds: the
+  // next tenth of a second in a period's last minute, else the next second.
+  // Never more than a second, so a clock that is standing is looked at
+  // again, and no less than a millisecond, so the moment has passed.
+  function due(moment) {
+    if (moment.kind === "ready" || moment.kind === "over") {
+      return 1000;
+    }
+    var exact = moment.exact;
+    var left =
+      moment.kind === "period" && exact < 60
+        ? exact - Math.floor(exact * 10) / 10
+        : exact - (Math.ceil(exact) - 1);
+    return Math.min(1000, Math.max(0, left * 1000) + 1);
+  }
+
+  var timer = null;
+  var watcher = null;
+
+  // Draw the clock, and come back when it is next due to change.
   function tick() {
+    clearTimeout(timer);
+    timer = setTimeout(tick, draw());
+    // What the drawing changed is not news.
+    if (watcher) {
+      watcher.takeRecords();
+    }
+  }
+
+  function draw() {
     var board = document.getElementById("board");
     var template = board ? board.getAttribute("data-template") : null;
     if (drawnBy !== null && template !== null && template !== drawnBy) {
       drawnBy = template;
       window.location.reload();
-      return;
+      return 1000;
     }
     if (template !== null) {
       drawnBy = template;
@@ -177,14 +260,14 @@
     var clock = document.getElementById("sb-clock");
     if (!clock) {
       last = null;
-      return;
+      return 1000;
     }
     var data = clock.dataset;
     if (data.now !== seen) {
       seen = data.now;
       sync(data.now);
     }
-    var moment = momentAt(data, Date.now() + offset);
+    var moment = momentAt(data, serverTime());
     var label = labelOf(data, moment);
     // A template of the project's, or one written in the admin, may leave
     // out the label or the dots; the time is what a clock is for.
@@ -214,12 +297,21 @@
       horn();
     }
     last = { key: key, phase: phase };
+    return due(moment);
   }
 
   function start() {
     tick();
-    // Often enough for each tenth of a period's last minute to be seen.
-    setInterval(tick, 50);
+    // A live update puts the board on the page as the server drew it, with
+    // the time it was then. The clock is drawn again as soon as the page
+    // changes, which is before the browser paints it.
+    watcher = new MutationObserver(tick);
+    watcher.observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+    });
     // A browser plays no sound until the page has been touched.
     var sound = document.getElementById("sb-sound");
     if (sound) {
@@ -241,6 +333,8 @@
     labelOf: labelOf,
     // The server says its time every few seconds, down the event stream.
     sync: sync,
+    // The server's time, as the clock is counted with.
+    now: serverTime,
     horn: horn,
   };
 
