@@ -3,6 +3,8 @@ A soak of the scoreboard page under a profiler. Not part of the suite: it is
 skipped unless SOAK_OUT names a file to write its measurements to.
 
     SOAK_OUT=/tmp/soak.json SOAK_SECONDS=240 SOAK_JITTER_MS=300 SOAK_CPU=4
+
+SOAK_VIDEO names a directory to record the page to.
 """
 
 import asyncio
@@ -26,6 +28,7 @@ JITTER_MS = int(os.environ.get("SOAK_JITTER_MS", "0"))
 CPU = float(os.environ.get("SOAK_CPU", "1"))
 # How long before the end of the run the period ends.
 TAIL = int(os.environ.get("SOAK_TAIL", "10"))
+VIDEO = os.environ.get("SOAK_VIDEO")
 
 pytestmark = pytest.mark.skipif(not OUT, reason="SOAK_OUT is not set")
 
@@ -115,7 +118,14 @@ PROBE = """
 """
 
 
-def test_scoreboard_soak(page, asgi_live_server, tournament):  # noqa: F811
+def test_scoreboard_soak(page, browser, asgi_live_server, tournament):  # noqa: F811
+    if VIDEO:
+        # A page of its own: the suite's pages are not recorded.
+        size = {"width": 1280, "height": 720}
+        recorded = browser.new_context(
+            viewport=size, record_video_dir=VIDEO, record_video_size=size
+        )
+        page = recorded.new_page()
     match = tournament["match"]
     division = match.stage.division
     period_minutes = 40
@@ -193,6 +203,9 @@ def test_scoreboard_soak(page, asgi_live_server, tournament):  # noqa: F811
         "({changes: __soak.changes, long: __soak.long, gaps: __soak.gaps})"
     )
     proxy.stop()
+    if VIDEO:
+        # The recording is written when its page is closed.
+        recorded.close()
 
     # Self time by function, from the profile's samples.
     top = []
