@@ -199,7 +199,8 @@ Like the timing, the name is the match's own if it has one, else its stage's, el
 
 The server works out where the clock is each time it renders the board, and the page's script counts on from the same numbers.
 The server sends its own time too, with each board and every 10 seconds (`COMPOPS_SCOREBOARD_SYNC`) down the board's event stream, so a screen whose clock is wrong, or drifts, still counts the official time.
-The script goes by the last few times it was sent, so a correction takes effect within a minute.
+The script goes by the times it was sent in the last two minutes, and takes a correction up gradually, so the clock does not stall or skip when one arrives; a clock that is more than two seconds out is put right at once.
+The script draws the clock only when what it shows is due to change, and again before the next frame whenever a live update changes the page, so the board never shows the time the server drew it with.
 
 ### The timekeeper
 

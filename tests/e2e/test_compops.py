@@ -694,6 +694,70 @@ def test_scoreboard_follows_the_scorer_and_counts_its_own_clock(
     page.screenshot(path=str(screenshot_dir / "compops_scoreboard_break.png"))
 
 
+def test_scoreboard_clock_runs_smoothly_through_updates_and_time_syncs(
+    page, asgi_live_server, tournament
+):
+    match = tournament["match"]
+    division = match.stage.division
+    Division.objects.filter(pk=division.pk).update(period_minutes=25, break_minutes=5)
+    # Half a minute of the first period is left: the clock shows tenths.
+    Match.objects.filter(pk=match.pk).update(
+        clock_started_at=timezone.now() - datetime.timedelta(seconds=1470)
+    )
+    names = {"competition": "pacific-cup", "season": "pc26", "ground": "field-1"}
+    events_path = reverse("compops:scoreboard-events", kwargs=names)
+    streams_opened = []
+    page.on(
+        "request",
+        lambda request: (
+            streams_opened.append(request.url)
+            if urlsplit(request.url).path == events_path
+            else None
+        ),
+    )
+    page.goto(asgi_live_server.url + reverse("compops:scoreboard", kwargs=names))
+    time = page.locator("#sb-time")
+    expect(time).to_have_text(re.compile(r"^[12]\d\.\d$"))
+
+    # A live update brings the board as the server drew it a moment ago,
+    # with an older time on its clock. The page never paints that time: the
+    # clock is counted again before the next frame.
+    painted = page.evaluate(
+        """async () => {
+            const time = document.getElementById("sb-time");
+            time.textContent = "59.9";
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+            return time.textContent;
+        }"""
+    )
+    assert re.fullmatch(r"[12]\d\.\d", painted), painted
+
+    # The server's time arrives a little sooner or later each time it is
+    # sent. The clock takes the correction up gradually: it does not jump.
+    stepped = page.evaluate(
+        """() => {
+            const board = window.compopsScoreboard;
+            const before = board.now();
+            board.sync(before + 400);
+            return board.now() - before;
+        }"""
+    )
+    assert 0 <= stepped < 50, stepped
+    # A clock that is far out is put right at once.
+    stepped = page.evaluate(
+        """() => {
+            const board = window.compopsScoreboard;
+            const before = board.now();
+            board.sync(before + 60000);
+            return board.now() - before;
+        }"""
+    )
+    assert 59000 < stepped < 61000, stepped
+
+    # The page opened its event stream once.
+    assert len(streams_opened) == 1, streams_opened
+
+
 def test_scoreboard_drawn_by_a_template_written_in_the_admin(
     page,
     browser,
