@@ -13,7 +13,8 @@ class ListTeamSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = models.Team
-        fields = ("id", "title", "slug", "club")
+        fields = ("id", "title", "slug", "abbreviation", "club")
+        read_only_fields = ("abbreviation",)
 
 
 class LadderSummarySerializer(serializers.ModelSerializer):

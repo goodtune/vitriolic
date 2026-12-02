@@ -460,14 +460,31 @@ class BoardMatchTests(ScoreboardFixture):
         self.first.refresh_from_db()
         self.assertEqual(scoreboard.clock_for(self.first, self.field1).period, 600)
 
-    def test_team_is_coded_by_its_club_else_the_start_of_its_name(self):
+    def test_team_abbreviation_wins_over_the_clubs(self):
+        self.aus.abbreviation = "AUW"
+        self.aus.save()
+        self.first.refresh_from_db()
+        self.assertEqual(scoreboard.team_code(self.first, "home"), "AUW")
+
+    def test_club_abbreviation_is_used_when_the_team_has_none(self):
+        self.assertEqual(scoreboard.team_code(self.first, "home"), "AUS")
+
+    def test_name_is_used_when_neither_has_an_abbreviation(self):
+        rebounders = factories.TeamFactory.create(
+            division=self.division, title="The Rebounders", club=None
+        )
+        match = self.match(21, rebounders, self.aus)
         self.assertEqual(
             (
-                scoreboard.team_code(self.first, "home"),
+                scoreboard.team_code(match, "home"),
                 scoreboard.team_code(self.second, "home"),
             ),
-            ("AUS", "FIJ"),
+            ("THE", "FIJ"),
         )
+
+    def test_undecided_side_is_to_be_advised(self):
+        match = self.match(21, None, self.aus)
+        self.assertEqual(scoreboard.team_code(match, "home"), "TBA")
 
     def test_score_is_the_progress_score_else_the_result_else_nothing(self):
         scores = []

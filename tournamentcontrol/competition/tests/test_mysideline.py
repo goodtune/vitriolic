@@ -1230,6 +1230,33 @@ class TitleTests(SyncTestCase):
         )
 
 
+class AbbreviationTests(SyncTestCase):
+    """
+    A team's scoreboard abbreviation is the administrator's: the sync never
+    sets it, and keeps the one an administrator gave.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.populate()
+        self.sync()
+
+    def test_team_created_by_the_sync_has_none(self):
+        self.assertEqual(set(Team.objects.values_list("abbreviation", flat=True)), {""})
+
+    def test_abbreviation_survives_a_remote_rename_and_pool_move(self):
+        team = Team.objects.get(upstream_id="mysideline:12")
+        team.abbreviation = "BLU"
+        team.save()
+        self.remote.team(200, 12).update(name="Navy Blues", pool="Pool B")
+        self.sync()
+        team.refresh_from_db()
+        self.assertEqual(
+            (team.title, team.stage_group.title, team.abbreviation),
+            ("Navy Blues", "Pool B", "BLU"),
+        )
+
+
 class TitleAdminTests(WarmCachesMixin, SyncTestCase):
     """Choosing between the local and the MySideline name in the admin."""
 

@@ -373,6 +373,7 @@ class TeamSpec(BulkSpec):
     title: str | None = None
     club_id: int | None = None
     short_title: str | None = None
+    abbreviation: str | None = None
     # "copy" would shadow ``BaseModel.copy``.
     copy_: str | None = Field(None, alias="copy")
     timeslots_after: datetime.time | None = None
@@ -811,6 +812,7 @@ def _team_summary(team):
     res.update(
         {
             "short_title": team.short_title or None,
+            "abbreviation": team.abbreviation or None,
             "division": _ref(team.division),
             "pool": _ref(team.stage_group),
             "timeslots_after": (
@@ -2525,6 +2527,7 @@ class AdminToolset(CompetitionToolset):
         title: str | None = None,
         club_id: int | None = None,
         short_title: str | None = None,
+        abbreviation: str | None = None,
         copy: str | None = None,
         timeslots_after: datetime.time | None = None,
         timeslots_before: datetime.time | None = None,
@@ -2537,7 +2540,9 @@ class AdminToolset(CompetitionToolset):
         belongs to ``club_id`` (one of the competition's clubs, see
         ``link_competition_clubs``) and its title defaults to the club's;
         otherwise ``title`` is required. The title
-        is stored as plain text ("Hit & Run"). ``timeslots_after`` /
+        is stored as plain text ("Hit & Run"). ``abbreviation`` is up to 3
+        letters for scoreboards, stored upper case; it is shown ahead of the
+        club's, which keeps its meaning everywhere else. ``timeslots_after`` /
         ``timeslots_before`` (weekly seasons only) record when the team can
         play and ``team_clash_ids`` the teams in other divisions that must
         not play at the same time (shared players), both enforced when
@@ -2549,6 +2554,7 @@ class AdminToolset(CompetitionToolset):
             title=title,
             club_id=club_id,
             short_title=short_title,
+            abbreviation=abbreviation,
             copy=copy,
             timeslots_after=timeslots_after,
             timeslots_before=timeslots_before,
@@ -2601,6 +2607,7 @@ class AdminToolset(CompetitionToolset):
         title: str | None = None,
         club_id: int | None = None,
         short_title: str | None = None,
+        abbreviation: str | None = None,
         copy: str | None = None,
         names_locked: bool | None = None,
         timeslots_after: datetime.time | None = None,
@@ -2611,7 +2618,8 @@ class AdminToolset(CompetitionToolset):
     ) -> dict[str, Any]:
         """
         Change a team. Only the arguments given are changed; ``team_clash_ids``
-        replaces the full list. ``club_id`` is one of the competition's clubs
+        replaces the full list. ``abbreviation`` (up to 3 letters, shown on
+        scoreboards ahead of the club's) is cleared with "". ``club_id`` is one of the competition's clubs
         (``link_competition_clubs`` adds a club to them). Pool membership is
         set with ``update_pool`` and the squad with ``set_team_squad``.
         """
@@ -2625,6 +2633,7 @@ class AdminToolset(CompetitionToolset):
                 "title": title,
                 "club": club_id,
                 "short_title": short_title,
+                "abbreviation": abbreviation,
                 "copy": copy,
                 "names_locked": names_locked,
                 "timeslots_after": timeslots_after,
@@ -2855,6 +2864,9 @@ class AdminToolset(CompetitionToolset):
         if "error" not in res:
             res["people"] = self._squad(self._get_team(team_id))
         return res
+
+    def _team_detail(self, team):
+        return {**super()._team_detail(team), "abbreviation": team.abbreviation or None}
 
     @staticmethod
     def _squad(team):
