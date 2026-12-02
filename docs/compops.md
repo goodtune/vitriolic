@@ -240,7 +240,15 @@ Override the small templates the board includes, in `tournamentcontrol/competiti
 Leave `scoreboard.html` as it is.
 The live updates find the score, the clock and the dots by the ids in its `board` partial, and the script counts the clock from the data attributes of `#sb-clock`.
 
-No model has a logo yet, so `_logo.html` shows a few letters for the team: its club's abbreviation, else the start of its name.
+No model has a logo yet, so `_logo.html` shows a few letters for the team, its `code`.
+The code is the first of these that is set:
+
+1. the team's own abbreviation
+2. its club's abbreviation
+3. the first three letters or digits of its name, in upper case, which is "TBA" for a side not yet decided
+
+The code is a label for the board, not a key for a flag or a club.
+A template that shows something for the club, such as a flag, reads `team.club.abbreviation` itself.
 
 A project can also replace the whole page for every board of the site: put its own `tournamentcontrol/competition/compops/scoreboard.html` ahead of this one on the template path.
 That template must keep the `board` partial, and inside it the ids and the data attributes of `#sb-clock`.
