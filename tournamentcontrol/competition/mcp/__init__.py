@@ -447,6 +447,10 @@ class CompetitionToolset:
             "forfeit_winner",
         ).defer("live_stream_thumbnail_image")
 
+    def _team_detail(self, team):
+        """How ``list_teams`` and ``get_team`` describe the team itself."""
+        return _team_ref(team)
+
     def _team_matches(self, team):
         return self._detailed(
             self._visible_matches().filter(Q(home_team=team) | Q(away_team=team))
@@ -909,7 +913,7 @@ class CompetitionToolset:
             "total": total,
             "teams": [
                 {
-                    "team": _team_ref(team),
+                    "team": self._team_detail(team),
                     "division": _ref(team.division),
                     "season": _ref(team.division.season),
                     "competition": _ref(team.division.season.competition),
@@ -957,7 +961,7 @@ class CompetitionToolset:
             )
 
         return {
-            "team": _team_ref(team),
+            "team": self._team_detail(team),
             "club": _ref(team.club),
             "division": _ref(team.division),
             "pool": _ref(team.stage_group),
