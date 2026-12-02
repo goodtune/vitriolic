@@ -2105,6 +2105,18 @@ class Team(AdminUrlMixin, UpstreamMixin, OrderedSitemapNode):
         related_name="teams",
         label_from_instance="title",
     )
+    # The column keeps its default so that a process still on the previous
+    # release, which does not know the field, can go on inserting teams.
+    abbreviation = models.CharField(
+        max_length=3,
+        blank=True,
+        default="",
+        db_default="",
+        help_text=_(
+            "Optional 3-letter abbreviation to be used on scoreboards; "
+            "overrides the club's."
+        ),
+    )
     ordered_within = "division"
     division = ForeignKey(
         Division,
@@ -2190,6 +2202,12 @@ class Team(AdminUrlMixin, UpstreamMixin, OrderedSitemapNode):
             raise ValidationError(errors)
 
         return super().clean()
+
+    def save(self, *args, **kwargs):
+        # Stored the same whichever way it arrives (admin form, MCP tools,
+        # code); a value of spaces only is "not set".
+        self.abbreviation = (self.abbreviation or "").strip().upper()
+        super().save(*args, **kwargs)
 
     def matching_club(self):
         """
