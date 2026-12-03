@@ -99,7 +99,7 @@ tournamentcontrol/competition/upstream/
 | pool | `StageGroup` on the regular stage; `Team.stage_group` and, for intra-pool matches, `Match.stage_group` |
 | team | `Team` (`upstream_id`); title and slug follow the remote name unless it has been changed locally |
 | match | `Match` (`upstream_id`): round number, date/time in the venue's time zone (falling back to the season's), `play_at`, teams, scores, bye, forfeit |
-| venue / field | `Venue` (matched by title within the season, created with the venue's coordinates and time zone when absent) and `Ground` ("Field *n*" for a numeric field, otherwise the field's name; created when absent) |
+| venue / field | `Venue` (matched by title within the season, created with the venue's coordinates and time zone when absent) and `Ground` ("Field *n*" for a numeric field, otherwise the field's name; created when absent); see [Venues and grounds](#venues-and-grounds) for a fixture with no field |
 | participant to be advised | `UndecidedTeam` labelled "TBA" on the stage |
 
 A division is created with a points formula from the provider's ladder template when one is available (MySideline publishes one per competition; revolutioniseSPORT's is inferred from the ladder totals), or the TFA standard ladder (`3*win + 2*draw + 1*loss + 3*bye + 3*forfeit_for`) otherwise; the forfeit score defaults from the template too.
@@ -109,9 +109,25 @@ A division or team created by hand with the same title as a remote one is *adopt
 A division or team that an earlier synchronisation detached is adopted again when the provider lists it once more: it is found by the remote name it kept (`upstream_title`), so a local title does not stop it, and the local title is kept.
 A detached match has no name, so it is adopted again when a listed match has the same stage, round, home team and away team; a fixture with a team still to be decided is not adopted.
 
+### Venues and grounds
+
+A match's `play_at` is decided in this order:
+
+1. The fixture names a field: that field's ground, created when absent.
+   The provider's field wins over a ground set by hand.
+2. No field, and the match already sits on a ground of the fixture's venue: that ground is kept, so a ground an administrator chose survives later syncs.
+   If the provider moves the fixture to another venue, the rules below apply to the new venue.
+3. No field, and the venue has a ground titled like the venue (ignoring case): that ground.
+   The synchronisation never creates it.
+4. Otherwise: the venue.
+
+Pages, feeds and calendars show a match in its place's own time zone, falling back to the season's rather than the venue's.
+So in rule 3, a ground whose zone would show the match at another local time than its venue's is not used: the match stays on the venue, and the synchronisation warns once per venue.
+Giving the ground the venue's time zone lets the next synchronisation use it.
+
 ## Naming
 
-The provider is authoritative for everything *except* the names of divisions and teams.
+The provider is authoritative for everything *except* the names of divisions and teams, and a ground chosen by hand for a fixture with no field (see [Venues and grounds](#venues-and-grounds)).
 Upstream naming is frequently unwieldy -- Central Coast Touch publishes a division on MySideline as "Born 2014 & 2013 u14 Boys" where "14 Boys" is what should appear on the website -- so the `title` of a linked `Division` or `Team` may be edited in the admin and the synchronisation keeps it.
 
 Because the local name may be ours or theirs, and either side can change it without telling the other, two copies of the remote name are kept beside our own (both non-editable, set only by the synchronisation and the admin form):
