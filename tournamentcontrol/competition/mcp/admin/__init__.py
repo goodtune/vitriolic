@@ -993,9 +993,12 @@ class AdminToolset(CompetitionToolset):
         manager = Match.objects if annotated else Match._base_manager
         return manager.all()
 
-    def _is_superuser(self):
+    def _season_q(self, path=""):
+        return Q()
+
+    def _division_q(self, path=""):
         # Draft divisions are visible to every administrator.
-        return True
+        return Q()
 
     # -- authorization -------------------------------------------------------
 

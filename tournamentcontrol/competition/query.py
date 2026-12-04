@@ -60,6 +60,40 @@ def can_preview(user, obj_or_model):
     return obj is not None and user.has_perm(perm, obj)
 
 
+def season_visible_q(user, path=""):
+    """
+    A ``Q`` for the rows whose season, reached through ``path`` (``""`` for
+    a query of seasons), ``user`` may see on the public site: of an enabled
+    competition, and enabled or one the user may preview (``visible_to``).
+    For a user who cannot preview, plain lookups through the query's joins.
+    """
+    to = f"{path}__" if path else ""
+    q = Q(**{f"{to}competition__enabled": True})
+    if not may_preview(user):
+        return q & Q(**{f"{to}enabled": True})
+    Season = apps.get_model("competition", "Season")
+    if can_preview(user, Season):
+        return q
+    return q & Q(**{f"{path or 'pk'}__in": Season.objects.visible_to(user)})
+
+
+def division_visible_q(user, path=""):
+    """
+    A ``Q`` for the rows whose division, reached through ``path`` (``""``
+    for a query of divisions), ``user`` may see on the public site: of a
+    season the user may see (``season_visible_q``), and out of draft or one
+    the user may preview (``visible_to``).
+    """
+    to = f"{path}__" if path else ""
+    q = season_visible_q(user, f"{to}season")
+    if not may_preview(user):
+        return q & Q(**{f"{to}draft": False})
+    Division = apps.get_model("competition", "Division")
+    if can_preview(user, Division):
+        return q
+    return q & Q(**{f"{path or 'pk'}__in": Division.objects.visible_to(user)})
+
+
 class PreviewQuerySet(QuerySet):
     """
     A queryset whose ``public()`` leaves out what the public may not see,

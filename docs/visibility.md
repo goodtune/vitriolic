@@ -41,6 +41,13 @@ A response that shows a previewer something hidden is sent with `Cache-Control: 
 A feed is also private for a user who may change every season or every division, and a feed rendered for any staff user is never kept in the archived-feed cache.
 A public page keeps its usual headers.
 
+## REST API and MCP tools
+
+REST API v1 (its competition, season, division and stage endpoints, and the seasons and divisions they nest) and the public MCP tools apply the same switches and the same preview.
+A hidden object answers 404 in the API, and is not found by the tools.
+Every API response to a superuser or staff user is sent with `Cache-Control: private` and `Vary: Cookie`.
+`season_visible_q(user, path)` and `division_visible_q(user, path)` in `tournamentcontrol.competition.query` express the rule as a filter through any relation.
+
 ## Scoreboards stay public
 
 The Tournament Ops scoreboard, overlay, board and their events (`compops:scoreboard`, `compops:scoreboard-overlay`, `compops:scoreboard-board`, `compops:scoreboard-events`) are served for a hidden competition, season or division.
