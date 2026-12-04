@@ -121,7 +121,10 @@ class LivePageTests(LiveFixture):
         self.assertNotIn('id="match-live"', self.content())
 
     def test_match_of_a_hidden_season_or_division_has_no_live_block(self):
+        # The public gets no page at all; a previewer gets the page, but
+        # still no live block, which stays for public matches only.
         self.score("home")
+        superuser = factories.SuperUserFactory.create()
         division = self.match.stage.division
         for obj, field, value in (
             (division.season, "enabled", False),
@@ -129,7 +132,10 @@ class LivePageTests(LiveFixture):
         ):
             with self.subTest(obj=obj):
                 type(obj).objects.filter(pk=obj.pk).update(**{field: value})
-                self.get_check_200("competition:match", *self.args)
+                self.get("competition:match", *self.args)
+                self.assert_http_404_not_found()
+                with self.login(superuser):
+                    self.get_check_200("competition:match", *self.args)
                 self.assertNotIn('id="match-live"', self.content())
                 type(obj).objects.filter(pk=obj.pk).update(**{field: not value})
 

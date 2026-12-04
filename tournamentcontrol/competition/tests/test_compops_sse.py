@@ -1144,12 +1144,20 @@ class MatchLiveEventsTests(SseFixture, TestCase):
             (self.season, "enabled", False),
             (division, "draft", True),
         )
+        # Not even to those who may preview its page.
+        superuser = await sync_to_async(factories.SuperUserFactory.create)()
         for obj, field, value in hidden:
-            with self.subTest(obj=obj):
-                await type(obj).objects.filter(pk=obj.pk).aupdate(**{field: value})
-                response = await self.connect()
-                self.assert_http_404_not_found(response)
-                await type(obj).objects.filter(pk=obj.pk).aupdate(**{field: not value})
+            await type(obj).objects.filter(pk=obj.pk).aupdate(**{field: value})
+            for user in (None, self.staff, superuser):
+                with self.subTest(obj=obj, user=user):
+                    if user is None:
+                        await self.async_client.alogout()
+                    else:
+                        await self.async_client.aforce_login(user)
+                    response = await self.connect()
+                    self.assert_http_404_not_found(response)
+            await type(obj).objects.filter(pk=obj.pk).aupdate(**{field: not value})
+        await self.async_client.alogout()
         # Public again, it streams again.
         response = await self.connect()
         self.assert_http_200_ok(response)

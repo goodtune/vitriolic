@@ -26,13 +26,72 @@ from tournamentcontrol.competition.utils import (
 )
 
 
+def may_preview(user):
+    """
+    Whether ``user`` could preview anything at all: an active superuser, or
+    an active staff user. Asks nothing of the database, so a public page can
+    use it to decide, for an anonymous visitor, to filter in its own query.
+    ``can_preview`` says whether the user may preview a particular object.
+    """
+    return bool(user.is_active and (user.is_superuser or user.is_staff))
+
+
+def can_preview(user, obj_or_model):
+    """
+    Whether ``user`` may see a season or division the public may not (a
+    disabled season, a draft division) on the public site.
+
+    A superuser may. So may a signed-in staff user who may change that kind
+    of object (``competition.change_season``, ``competition.change_division``),
+    whether by the model permission or by an object permission on the object
+    given. Given a model, only the model permission counts.
+    """
+    if not may_preview(user):
+        return False
+    if user.is_superuser:
+        return True
+    if isinstance(obj_or_model, type):
+        model, obj = obj_or_model, None
+    else:
+        model, obj = type(obj_or_model), obj_or_model
+    perm = f"{model._meta.app_label}.change_{model._meta.model_name}"
+    if user.has_perm(perm):
+        return True
+    return obj is not None and user.has_perm(perm, obj)
+
+
+class PreviewQuerySet(QuerySet):
+    """
+    A queryset whose ``public()`` leaves out what the public may not see,
+    and whose ``visible_to(user)`` adds back what ``user`` may preview.
+    """
+
+    def visible_to(self, user):
+        """
+        What ``user`` may see on the public site: ``public()``, and each
+        object left out of it that the user may preview (``can_preview``).
+        Asks nothing of the database for a user who cannot preview.
+        """
+        if not may_preview(user):
+            return self.public()
+        if can_preview(user, self.model):
+            return self
+        public = self.public()
+        previewed = [
+            obj.pk
+            for obj in self.exclude(pk__in=public.values("pk"))
+            if can_preview(user, obj)
+        ]
+        return self.filter(Q(pk__in=public.values("pk")) | Q(pk__in=previewed))
+
+
 class CompetitionQuerySet(QuerySet):
     def public(self):
         """The competitions the public site shows: those enabled."""
         return self.filter(enabled=True)
 
 
-class SeasonQuerySet(QuerySet):
+class SeasonQuerySet(PreviewQuerySet):
     def public(self):
         """The seasons the public may see: those enabled."""
         return self.filter(enabled=True)
@@ -60,7 +119,7 @@ class SeasonQuerySet(QuerySet):
         )
 
 
-class DivisionQuerySet(QuerySet):
+class DivisionQuerySet(PreviewQuerySet):
     """
     QuerySet to allow divisions to be easily filtered by their draft status.
     """

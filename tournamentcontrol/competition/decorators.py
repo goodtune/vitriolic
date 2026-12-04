@@ -1,5 +1,4 @@
 import datetime
-import inspect
 import logging
 import time
 from functools import wraps
@@ -9,6 +8,7 @@ from dateutil.parser import parse
 from django.db.models import Count, Prefetch
 from django.http import Http404
 from django.shortcuts import get_object_or_404
+from django.utils.cache import patch_cache_control, patch_vary_headers
 from django.utils.decorators import method_decorator
 
 from tournamentcontrol.competition.models import (
@@ -21,6 +21,7 @@ from tournamentcontrol.competition.models import (
     StageGroup,
     Team,
 )
+from tournamentcontrol.competition.query import can_preview, may_preview
 
 logger = logging.getLogger(__name__)
 
@@ -197,15 +198,82 @@ def competition_by_pk(f, *a, **kw):
 competition_by_pk_m = method_decorator(competition_by_pk)
 
 
+def mark_preview(request):
+    """
+    Note that the response to ``request`` shows something the public may
+    not see, so that ``competition_by_slug`` keeps it out of shared caches.
+    """
+    request.competition_preview = True
+
+
+def preview_filter(request, path):
+    """
+    The lookups that keep a disabled season and a draft division out of a
+    query, through ``path`` to the division (``""`` when the query is of
+    divisions). None for a user who may preview, whose objects are checked
+    once found (``check_preview``); filtering in the query itself costs the
+    public nothing.
+    """
+    if may_preview(request.user):
+        return {}
+    division = f"{path}__" if path else ""
+    return {f"{division}draft": False, f"{division}season__enabled": True}
+
+
+def check_preview(request, season, division=None):
+    """
+    Raise Http404 unless the user may see ``season`` and ``division``. One
+    the public may not see, shown to a user who may preview it, marks the
+    response a preview (``mark_preview``).
+    """
+    if not season.enabled:
+        if not can_preview(request.user, season):
+            raise Http404("No Season matches the given query.")
+        mark_preview(request)
+    if division is not None and division.draft:
+        if not can_preview(request.user, division):
+            raise Http404("No Division matches the given query.")
+        mark_preview(request)
+
+
+def visible_divisions(request, season):
+    """
+    The divisions of ``season`` the user may see (``visible_to``). For a
+    user who may preview, one in draft among them marks the response a
+    preview (``mark_preview``); the public asks nothing more of the database.
+    """
+    divisions = season.divisions.visible_to(request.user)
+    if may_preview(request.user) and divisions.filter(draft=True).exists():
+        mark_preview(request)
+    return divisions
+
+
 def competition_by_slug(f, *a, **kw):
+    """
+    Resolve the slugs of a public page into its objects. A disabled season
+    or a draft division gives Http404, unless the user may preview it
+    (``tournamentcontrol.competition.query.can_preview``), in which case the
+    response is marked ``Cache-Control: private`` and ``Vary: Cookie``.
+    """
+
     @wraps(f)
     def _decorated(*args, **kwargs):
-        # deep dive into the object internals and fetch the Application
-        # instance so we can call the sitemapnodes method.
-        closure = inspect.getclosurevars(f.func)
-        try:
-            manager = closure.globals["competition"]._competitions
-        except KeyError:
+        response = _resolve(*args, **kwargs)
+        request = args[0]
+        if getattr(request, "competition_preview", False):
+            patch_cache_control(response, private=True)
+            patch_vary_headers(response, ["Cookie"])
+        return response
+
+    def _resolve(*args, **kwargs):
+        request = args[0]
+        # The competitions the site shows: method_decorator hands us the view
+        # bound to its Application instance. A view's own ``competition``
+        # argument hides any global of that name, so the site is not looked
+        # up among the globals the view refers to.
+        site = getattr(getattr(f, "func", None), "__self__", None)
+        manager = getattr(site, "_competitions", None)
+        if manager is None:
             manager = Competition.objects
 
         club_slug = kwargs.pop("club", None)
@@ -251,6 +319,7 @@ def competition_by_slug(f, *a, **kw):
                         stage__division__slug=division_slug,
                         stage__division__season__slug=season_slug,
                         stage__division__season__competition__in=allowed,
+                        **preview_filter(request, "stage__division"),
                     )
                     stage = pool.stage
                     stage.pool_count = StageGroup.objects.filter(stage=stage).count()
@@ -269,6 +338,7 @@ def competition_by_slug(f, *a, **kw):
                         division__slug=division_slug,
                         division__season__slug=season_slug,
                         division__season__competition__in=allowed,
+                        **preview_filter(request, "division"),
                     )
                     division = stage.division
                     season = division.season
@@ -284,6 +354,7 @@ def competition_by_slug(f, *a, **kw):
                         division__slug=division_slug,
                         division__season__slug=season_slug,
                         division__season__competition__in=allowed,
+                        **preview_filter(request, "division"),
                     )
                     division = team.division
                     season = division.season
@@ -320,6 +391,7 @@ def competition_by_slug(f, *a, **kw):
                         stage__division__slug=division_slug,
                         stage__division__season__slug=season_slug,
                         stage__division__season__competition__in=allowed,
+                        **preview_filter(request, "stage__division"),
                     )
                     division = match.stage.division
                     season = division.season
@@ -334,10 +406,12 @@ def competition_by_slug(f, *a, **kw):
                         slug=division_slug,
                         season__slug=season_slug,
                         season__competition__in=allowed,
+                        **preview_filter(request, ""),
                     )
                     season = division.season
                     competition = season.competition
 
+                check_preview(request, season, division)
                 kwargs["division"] = division
 
                 # Because Division and StageGroup use the same template
@@ -361,7 +435,9 @@ def competition_by_slug(f, *a, **kw):
                     ),
                     slug=season_slug,
                     competition__in=allowed,
+                    **({} if may_preview(request.user) else {"enabled": True}),
                 )
+                check_preview(request, season)
                 competition = season.competition
 
             else:
@@ -415,7 +491,7 @@ def competition_by_slug(f, *a, **kw):
             season = kwargs.get("season")
             if season:
                 kwargs["teams"] = club.teams.filter(
-                    division__season=season
+                    division__in=visible_divisions(request, season)
                 ).prefetch_related("division", "stage_group")
 
         if datestr:

@@ -297,3 +297,11 @@ So `version` always returned the name of the application and nothing more, and l
 When the tag had no component, it raised `AttributeError`. No template in this library used them.
 
 To show the installed version, use the `{% version %}` tag from the `common` library, for example `{% version "vitriolic" %}`, or call `importlib.metadata.version("vitriolic")` in Python.
+
+## Hidden seasons and divisions answer 404
+
+A disabled competition or season, and a draft division, now answer 404 by their address, on every public page and `.ics` feed.
+Before, only the lists left them out.
+Superusers, and staff who may change seasons or divisions, see them as a preview, sent with `Cache-Control: private`.
+Templates need no change.
+See [What the public site shows](visibility.md).
