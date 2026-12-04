@@ -76,6 +76,8 @@ Every ground of a season has a scoreboard: the score of the match being played, 
 
 `compops:scoreboard-index` lists a season's grounds with a link to each page.
 
+The board, the overlay and their events are served for a disabled competition or season and for a draft division, on purpose: a screen at the ground must not go dark because of a publishing switch (see [What the public site shows](visibility.md)).
+
 ### The score
 
 The scoreboard keeps a progress score on the match (`home_team_progress_score` and `away_team_progress_score`).
