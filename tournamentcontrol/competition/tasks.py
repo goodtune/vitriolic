@@ -34,6 +34,10 @@ from tournamentcontrol.competition.utils import (
 
 logger = logging.getLogger(__name__)
 
+# Every task in this module takes only JSON types as arguments: model
+# instances travel as primary keys and dates and times as ISO strings, so
+# that deployments need not accept pickled messages.
+
 # YouTube broadcast duration. A match window covers warm-up, play, and a
 # trailing buffer; tighten or widen here if competitions need a different
 # default. Per-season overrides would belong on the Season model.
@@ -684,10 +688,30 @@ def _retry_transient_pdf_error(task, exc):
     raise task.retry(exc=exc, countdown=countdown)
 
 
+def _as_date(value):
+    """An ISO ``YYYY-MM-DD`` string as a ``datetime.date``; else ``value``."""
+    if isinstance(value, str):
+        return datetime.date.fromisoformat(value)
+    return value
+
+
+def _as_time(value):
+    """An ISO ``HH:MM[:SS]`` string as a ``datetime.time``; else ``value``."""
+    if isinstance(value, str):
+        return datetime.time.fromisoformat(value)
+    return value
+
+
 class PdfResultTask(Task):
     """
     A PDF render whose result the admin polls for, without the web process
     ever subscribing to it.
+
+    Its arguments, like those of every task here, are JSON types (str, int,
+    float, bool, None, and lists and dicts of them), so that a deployment can
+    run Celery with the JSON serializer and never accept pickle. Model
+    instances are passed by primary key and loaded in the task; dates and
+    times are passed as ISO strings.
 
     Queueing a task whose result is kept makes Celery's Redis backend
     subscribe the web process to the task's result channel
@@ -716,13 +740,21 @@ def generate_pdf_scorecards(
     """
     Render scorecards for the given matches to PDF.
 
-    Every argument must survive the configured task serializer (JSON by
-    default), so callers pass primary keys rather than model instances. The
-    ``competition``, ``season`` and ``stage`` model instances that the
-    scorecard templates expect are loaded here and added to ``extra_context``.
+    Every argument is a JSON type (see ``PdfResultTask``): callers pass
+    primary keys rather than model instances, and the ``date`` and ``time`` in
+    ``extra_context`` as ISO strings. The ``competition``, ``season`` and
+    ``stage`` model instances that the scorecard templates expect are loaded
+    here and added to ``extra_context``, and the date and time are turned
+    back into ``datetime.date`` and ``datetime.time``.
     """
     matches = Match.objects.filter(pk__in=match_pks)
     extra_context = dict(extra_context or {})
+    # The admin sends the date and time as ISO strings; a message queued by a
+    # web process on an older release may still carry the objects themselves.
+    if "date" in extra_context:
+        extra_context["date"] = _as_date(extra_context["date"])
+    if "time" in extra_context:
+        extra_context["time"] = _as_time(extra_context["time"])
     stage = None
     if stage_pk is not None:
         stage = Stage.objects.select_related("division__season__competition").get(
@@ -749,7 +781,34 @@ def generate_pdf_scorecards(
 
 
 @shared_task(base=PdfResultTask, bind=True, max_retries=PDF_RENDER_MAX_RETRIES)
-def generate_pdf_grid(self, season, extra_context, date=None, templates=None):
+def generate_pdf_grid(
+    self, season_pk, extra_context=None, date=None, templates=None, **kwargs
+):
+    """
+    Render the fixture grid of a season to PDF: of one day if ``date`` (an
+    ISO ``YYYY-MM-DD`` string) is given, else of every day with matches.
+
+    Every argument is a JSON type (see ``PdfResultTask``). The ``season`` and
+    ``competition`` that the grid template expects are loaded here and added
+    to ``extra_context``, with the ``date`` as a ``datetime.date``. Any other
+    keyword arguments are handed to ``prince``.
+    """
+    if isinstance(season_pk, Season):
+        # Queued by a web process on the previous release, which sent the
+        # instance itself (under pickle). Accepted for this release only.
+        logger.warning(
+            "generate_pdf_grid was given a Season instance; pass its primary "
+            "key. Season instances will not be accepted in a later release."
+        )
+        season = season_pk
+    else:
+        season = Season.objects.select_related("competition").get(pk=season_pk)
+    date = _as_date(date)
+    extra_context = dict(extra_context or {})
+    extra_context["season"] = season
+    extra_context["competition"] = season.competition
+    if date is not None:
+        extra_context["date"] = date
     dates = [date] if date is not None else None
     try:
         data: bytes = generate_fixture_grid(
@@ -759,6 +818,7 @@ def generate_pdf_grid(self, season, extra_context, date=None, templates=None):
             format="pdf",
             extra_context=extra_context,
             http_response=False,  # Get bytes back, not a response object
+            **kwargs,
         )
     except PrinceError as exc:
         _retry_transient_pdf_error(self, exc)

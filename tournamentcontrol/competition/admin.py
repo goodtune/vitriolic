@@ -779,6 +779,27 @@ class CompetitionExplorer(Explorer):
         return node
 
 
+def _is_json_value(value):
+    if value is None or isinstance(value, (str, bool, int, float)):
+        return True
+    if isinstance(value, (list, tuple)):
+        return all(_is_json_value(item) for item in value)
+    if isinstance(value, dict):
+        return all(
+            isinstance(key, str) and _is_json_value(item) for key, item in value.items()
+        )
+    return False
+
+
+def json_task_context(extra_context):
+    """
+    The part of a view's ``extra_context`` that can be sent to a task: the
+    entries whose values are JSON types. Model instances, dates and the like
+    are left out; the task loads or rebuilds what its template needs.
+    """
+    return {key: value for key, value in extra_context.items() if _is_json_value(value)}
+
+
 class CompetitionAdminComponent(AdminComponent):
     verbose_name = _("Tournament Control")
     explorer_class = CompetitionExplorer
@@ -3260,7 +3281,9 @@ class CompetitionAdminComponent(AdminComponent):
             and mode == "pdf"
         ):
             result = generate_pdf_grid.delay(
-                season, extra_context, templates=self.template_path("grid.html")
+                season.pk,
+                json_task_context(extra_context),
+                templates=self.template_path("grid.html"),
             )
             redirect_to = self.reverse(
                 "competition:season:grid-async",
@@ -3291,10 +3314,11 @@ class CompetitionAdminComponent(AdminComponent):
             getattr(settings, "TOURNAMENTCONTROL_ASYNC_PDF_GRID", False)
             and mode == "pdf"
         ):
-            extra_context.pop("admin", None)
-            extra_context.pop("component", None)
             result = generate_pdf_grid.delay(
-                season, extra_context, date, templates=self.template_path("grid.html")
+                season.pk,
+                json_task_context(extra_context),
+                date.isoformat(),
+                templates=self.template_path("grid.html"),
             )
             redirect_to = self.reverse(
                 "competition:season:grid-async",
@@ -3951,12 +3975,16 @@ class CompetitionAdminComponent(AdminComponent):
         templates = self.template_path("scorecards.html", competition.slug, season.slug)
 
         if mode == "pdf":
-            # The task arguments must be serializable by celery, so model
-            # instances are passed by primary key and reloaded by the task.
+            # The task arguments must be JSON types, so model instances are
+            # passed by primary key and reloaded by the task, and the date and
+            # time as ISO strings.
             kw = {
                 "match_pks": [pk for pk in matches.values_list("pk", flat=True)],
                 "templates": templates,
-                "extra_context": {"date": date, "time": time},
+                "extra_context": {
+                    "date": date.isoformat() if date is not None else None,
+                    "time": time.isoformat() if time is not None else None,
+                },
                 "season_pk": season.pk,
             }
             if stage is not None:

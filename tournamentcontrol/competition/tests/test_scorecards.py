@@ -12,6 +12,7 @@ from celery.exceptions import TaskRevokedError
 from celery.result import AsyncResult
 from django.test import override_settings
 from django.urls import resolve, reverse
+from kombu.serialization import dumps, loads
 from test_plus import TestCase
 
 from touchtechnology.admin.shells import DEFAULT_SHELL, get_shell
@@ -464,6 +465,239 @@ class QueuePdfTaskTests(ScorecardTestCase):
         self.assertQueuedWithoutSubscribing(generate_pdf_grid)
 
 
+#: The value types JSON itself can carry. Anything else would need the
+#: serializer's own type markers, or pickle, to reach the worker.
+JSON_TYPES = (str, int, float, bool, type(None), list, dict)
+
+
+@override_settings(
+    CELERY_TASK_ALWAYS_EAGER=False, TOURNAMENTCONTROL_ASYNC_PDF_GRID=True
+)
+class PublishedTaskArgumentsTests(ScorecardTestCase):
+    """
+    Every PDF task an admin view queues is published with arguments that are
+    plain JSON types: model instances travel as primary keys, and dates and
+    times as ISO strings. The message is serialized for real and caught only
+    after that, as the producer is about to hand it to the broker, then read
+    back the way a worker would.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.publish = self.start_patch(
+            patch("kombu.messaging.Producer._publish", autospec=True)
+        )
+        self.start_patch(
+            patch.object(generate_pdf_scorecards.app.backend, "on_task_call")
+        )
+
+    def assertJsonTypes(self, value, path="arguments"):
+        self.assertIsInstance(value, JSON_TYPES, path)
+        if isinstance(value, list):
+            for index, item in enumerate(value):
+                self.assertJsonTypes(item, f"{path}[{index}]")
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                self.assertIsInstance(key, str, path)
+                self.assertJsonTypes(item, f"{path}[{key!r}]")
+
+    def published(self, task):
+        """
+        The one message published: it is JSON, for ``task``, and its arguments
+        survive another JSON round trip unchanged. Return them.
+        """
+        self.publish.assert_called_once()
+        _, body, _, content_type, content_encoding, headers = (
+            self.publish.call_args.args[:6]
+        )
+        self.assertEqual(content_type, "application/json")
+        self.assertEqual(headers["task"], task.name)
+        args, kwargs, _ = loads(body, content_type, content_encoding)
+        self.assertJsonTypes([args, kwargs])
+        content_type, content_encoding, data = dumps([args, kwargs], "json")
+        again = loads(data, content_type, content_encoding)
+        self.assertEqual(again, [args, kwargs])
+        return args, kwargs
+
+    def test_scorecards_by_date(self):
+        with self.login(self.superuser):
+            self.get(
+                "admin:fixja:scorecards",
+                self.competition.pk,
+                self.season.pk,
+                "20170213",
+                "pdf",
+            )
+        self.assertRedirectsToAsyncResult()
+        args, kwargs = self.published(generate_pdf_scorecards)
+        self.assertEqual(args, [])
+        self.assertCountEqual(kwargs["match_pks"], [m.pk for m in self.matches[:2]])
+        self.assertEqual(kwargs["extra_context"], {"date": "2017-02-13", "time": None})
+        self.assertEqual(kwargs["season_pk"], self.season.pk)
+
+    def test_scorecards_by_date_and_time(self):
+        with self.login(self.superuser):
+            self.get(
+                "admin:fixja:scorecards",
+                self.competition.pk,
+                self.season.pk,
+                "1100",
+                "20170213",
+                "pdf",
+            )
+        self.assertRedirectsToAsyncResult()
+        _, kwargs = self.published(generate_pdf_scorecards)
+        self.assertEqual(
+            kwargs["extra_context"], {"date": "2017-02-13", "time": "11:00:00"}
+        )
+
+    def test_stage_scorecards(self):
+        with self.login(self.superuser):
+            self.get(
+                "admin:fixja:competition:season:division:stage:scorecards",
+                self.competition.pk,
+                self.season.pk,
+                self.stage.division.pk,
+                self.stage.pk,
+                "pdf",
+            )
+        self.assertRedirectsToAsyncResult()
+        _, kwargs = self.published(generate_pdf_scorecards)
+        self.assertEqual(kwargs["stage_pk"], self.stage.pk)
+        self.assertEqual(kwargs["extra_context"], {"date": None, "time": None})
+
+    def test_scorecard_report_wizard(self):
+        with self.login(self.superuser):
+            self.get("admin:fixja:scorecard-report")
+            self.post(
+                "admin:fixja:scorecard-report",
+                data={
+                    "scorecard_wizard-current_step": "0",
+                    "0-season": self.season.pk,
+                },
+            )
+            self.post(
+                "admin:fixja:scorecard-report",
+                data={
+                    "scorecard_wizard-current_step": "1",
+                    "1-template": "scorecards.html",
+                    "1-format": "pdf",
+                },
+            )
+        self.assertRedirectsToAsyncResult()
+        _, kwargs = self.published(generate_pdf_scorecards)
+        self.assertEqual(kwargs["season_pk"], self.season.pk)
+
+    def test_season_grid(self):
+        with self.login(self.superuser):
+            self.get(
+                "admin:fixja:competition:season:match-grid",
+                self.competition.pk,
+                self.season.pk,
+                "pdf",
+            )
+        self.assertRedirectsToAsyncResult("admin:fixja:competition:season:grid-async")
+        args, kwargs = self.published(generate_pdf_grid)
+        self.assertEqual(args[0], self.season.pk)
+        self.assertNotIn("season", args[1])
+        self.assertNotIn("competition", args[1])
+        self.assertEqual(len(args), 2)  # no date: the whole season
+        self.assertTrue(kwargs["templates"])
+
+    def test_day_grid(self):
+        with self.login(self.superuser):
+            self.get(
+                "admin:fixja:match-grid",
+                self.competition.pk,
+                self.season.pk,
+                "20170213",
+                "pdf",
+            )
+        self.assertRedirectsToAsyncResult("admin:fixja:competition:season:grid-async")
+        args, kwargs = self.published(generate_pdf_grid)
+        self.assertEqual(args[0], self.season.pk)
+        self.assertEqual(args[2], "2017-02-13")
+        self.assertTrue(kwargs["templates"])
+
+
+class GeneratePdfGridTaskTests(ScorecardTestCase):
+    """
+    The grid task loads the season itself and gives the grid template the same
+    context as the grid made within the request.
+    """
+
+    templates = tuple(
+        get_shell(DEFAULT_SHELL).names("tournamentcontrol/competition/admin/grid.html")
+    )
+
+    def test_one_day(self):
+        render = self.capture_context()
+        result = generate_pdf_grid.delay(
+            self.season.pk, {}, "2017-02-13", templates=self.templates
+        )
+        self.assertEqual(base64.b64decode(result.get()), FAKE_PDF)
+        self.assertRenderedPdf()
+        context = render.call_args.args[0]
+        self.assertEqual(context["season"], self.season)
+        self.assertEqual(context["competition"], self.competition)
+        self.assertEqual(context["date"], date(2017, 2, 13))
+        self.assertEqual(list(context["matrices"]), [date(2017, 2, 13)])
+
+    def test_whole_season(self):
+        render = self.capture_context()
+        result = generate_pdf_grid.delay(self.season.pk, templates=self.templates)
+        self.assertEqual(base64.b64decode(result.get()), FAKE_PDF)
+        context = render.call_args.args[0]
+        self.assertEqual(context["season"], self.season)
+        self.assertEqual(context["competition"], self.competition)
+        self.assertNotIn("date", context)
+        self.assertEqual(
+            list(context["matrices"]), [date(2017, 2, 13), date(2017, 2, 14)]
+        )
+
+    def test_season_instance_still_accepted(self):
+        """
+        A message queued with a ``Season`` instance, by a web process still
+        running the previous release, renders, with a warning.
+        """
+        render = self.capture_context()
+        with self.assertLogs("tournamentcontrol.competition.tasks", "WARNING") as logs:
+            result = generate_pdf_grid.apply(
+                args=(self.season, {}, date(2017, 2, 13)),
+                kwargs={"templates": self.templates},
+            )
+        self.assertEqual(base64.b64decode(result.get()), FAKE_PDF)
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn("Season instance", logs.records[0].getMessage())
+        context = render.call_args.args[0]
+        self.assertEqual(context["season"], self.season)
+        self.assertEqual(context["date"], date(2017, 2, 13))
+
+    def test_same_context_with_async_setting_on_and_off(self):
+        """
+        The one-day and whole-season grids hand the template the same season,
+        competition and date whether made in the request or by the task.
+        """
+        for name, args, expected_date in (
+            ("admin:fixja:match-grid", ("20170213",), date(2017, 2, 13)),
+            ("admin:fixja:competition:season:match-grid", (), None),
+        ):
+            for async_grid in (False, True):
+                with (
+                    self.subTest(name, async_grid=async_grid),
+                    self.settings(TOURNAMENTCONTROL_ASYNC_PDF_GRID=async_grid),
+                ):
+                    render = self.capture_context()
+                    with self.login(self.superuser):
+                        self.get(
+                            name, self.competition.pk, self.season.pk, *args, "pdf"
+                        )
+                    context = render.call_args.args[0]
+                    self.assertEqual(context["season"], self.season)
+                    self.assertEqual(context["competition"], self.competition)
+                    self.assertEqual(context.get("date"), expected_date)
+
+
 class GeneratePdfScorecardsTaskTests(ScorecardTestCase):
     """
     Call the task with exactly the keyword arguments the admin view builds
@@ -500,6 +734,32 @@ class GeneratePdfScorecardsTaskTests(ScorecardTestCase):
         self.assertEqual(context["date"], date(2017, 2, 13))
         self.assertIsNone(context["time"])
         self.assertEqual(self.stage.matches_needing_printing.count(), 0)
+
+    def test_date_and_time_as_strings_or_objects(self):
+        """
+        The admin sends the date and time as ISO strings; a web process still
+        on the previous release sends ``date`` and ``time`` objects. Either
+        way the template gets a ``date`` and a ``time``.
+        """
+        for date_value, time_value in (
+            ("2017-02-13", "11:00:00"),
+            (date(2017, 2, 13), time(11, 0)),
+        ):
+            with self.subTest(date=date_value, time=time_value):
+                render = self.capture_context()
+                generate_pdf_scorecards.apply(
+                    kwargs={
+                        "match_pks": [m.pk for m in self.matches],
+                        "templates": self.templates,
+                        "extra_context": {"date": date_value, "time": time_value},
+                        "season_pk": self.season.pk,
+                    }
+                ).get()
+                context = render.call_args.args[0]
+                self.assertEqual(type(context["date"]), date)
+                self.assertEqual(context["date"], date(2017, 2, 13))
+                self.assertEqual(type(context["time"]), time)
+                self.assertEqual(context["time"], time(11, 0))
 
     def test_season_keyword_arguments(self):
         render = self.capture_context()
@@ -700,18 +960,15 @@ class PdfServiceRetryTests(TestCase):
     def test_binary_missing_not_retried(self):
         self.assertBinaryMissingNotRetried(self.generate_scorecards)
 
-    # The grid task takes a Season instance, which the eager ``delay`` would
-    # reject as not JSON serializable, so these call ``apply`` directly.
-
     def test_grid_server_error_then_success(self):
         self.reply(503, 200)
-        result = generate_pdf_grid.apply(args=(self.season, {}))
+        result = generate_pdf_grid.delay(self.season.pk, {})
         self.assertEqual(base64.b64decode(result.get()), FAKE_PDF)
         self.assertEqual(len(self.pdf_service.calls), 2)
 
     def test_grid_client_error_not_retried(self):
         self.reply(404)
-        result = generate_pdf_grid.apply(args=(self.season, {}))
+        result = generate_pdf_grid.delay(self.season.pk, {})
         self.assertEqual(result.state, "FAILURE")
         self.assertIsInstance(result.result, PrinceError)
         self.assertEqual(result.result.__cause__.response.status_code, 404)
@@ -719,7 +976,7 @@ class PdfServiceRetryTests(TestCase):
 
     def test_grid_binary_missing_not_retried(self):
         self.assertBinaryMissingNotRetried(
-            lambda: generate_pdf_grid.apply(args=(self.season, {}))
+            lambda: generate_pdf_grid.delay(self.season.pk, {})
         )
 
 
