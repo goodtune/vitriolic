@@ -63,14 +63,41 @@ jobs:
         if-no-files-found: ignore
         retention-days: 14
 
-    # Screenshots taken by the E2E tests are posted on the pull request as
-    # evidence. `gh pr comment --attach` (GitHub CLI 2.99+) uploads each
+    # Every screenshot the run took is listed in the job summary, so that
+    # the author of a pull request can choose which to show.
+    - name: List screenshots in the job summary
+      if: always()
+      env:
+        SHELL_NAME: ${{ matrix.shell }}
+      run: |
+        shopt -s nullglob
+        shots=(tests/screenshots/${SHELL_NAME}/*.png)
+        {
+          echo "## E2E screenshots, ${SHELL_NAME} shell"
+          echo
+          if [ "${#shots[@]}" -eq 0 ]; then
+            echo "No screenshots were taken."
+          else
+            echo "${#shots[@]} screenshot(s), all in the \`e2e-screenshots-${SHELL_NAME}\` artifact."
+            echo "Name them in the pull request description to post them, for example \`<!-- screenshots: name, ${SHELL_NAME}:name -->\`."
+            echo
+            for shot in "${shots[@]}"; do
+              echo "- \`$(basename "${shot%.png}")\`"
+            done
+          fi
+        } >> "$GITHUB_STEP_SUMMARY"
+
+    # The screenshots that the pull request description selects are posted
+    # on the pull request, one comment per shell. The description names them
+    # in a hidden line, `<!-- screenshots: name, explorer:name -->`, which
+    # .github/scripts/select_screenshots.py parses; the description is read
+    # through the API, so an edit takes effect when the job is re-run. At
+    # most 10 are posted per shell, and nothing is posted when none are
+    # selected. `gh pr comment --attach` (GitHub CLI 2.99+) uploads each
     # image and rewrites the local paths referenced in the body. Every
-    # comment carries a hidden marker; before new ones are posted, earlier
-    # marked comments are minimised as outdated so that only the latest
-    # run's evidence is visible in the conversation. The CLI takes at most 50
-    # attachments, so the screenshots are split across as many comments as
-    # needed.
+    # comment carries a hidden marker; earlier marked comments are minimised
+    # as outdated, even when nothing new is posted, so that only the latest
+    # run's evidence is visible in the conversation.
     #
     # The upload endpoint rejects GitHub App installation tokens, which
     # includes the workflow's own GITHUB_TOKEN (cli/cli#14309), so the
@@ -104,19 +131,25 @@ jobs:
         MARKER: "<!-- e2e-screenshots:${{ matrix.shell }} -->"
         PR: ${{ github.event.pull_request.number }}
       run: |
-        shopt -s nullglob
-        shots=(tests/screenshots/${SHELL_NAME}/*.png)
-
-        # `gh pr comment --attach` takes at most 50 files, so a run with more
-        # screenshots is posted as several comments of up to 40 each.
-        per_comment=40
-        parts=$(( (${#shots[@]} + per_comment - 1) / per_comment ))
-        if [ -z "$COMMENT_TOKEN" ] || [ "$parts" -lt 1 ]; then
-          parts=1
-        fi
+        # Read the description as it is now, not as it was when the event
+        # fired, and choose this shell's screenshots from it.
+        gh api "repos/${{ github.repository }}/pulls/${PR}" --jq '.body // ""' \
+          > "$RUNNER_TEMP/description.md"
+        attach_files=()
+        missing=()
+        over=()
+        while IFS=$'\t' read -r kind value; do
+          case "$kind" in
+            attach) attach_files+=("$value") ;;
+            missing) missing+=("$value") ;;
+            over) over+=("$value") ;;
+          esac
+        done < <(python3 -I .github/scripts/select_screenshots.py \
+          --shell "$SHELL_NAME" --dir "tests/screenshots/${SHELL_NAME}" \
+          < "$RUNNER_TEMP/description.md")
 
         # Minimise earlier evidence comments (any author) as outdated, before
-        # this run's comments are posted.
+        # this run's comment is posted, and even when none is.
         gh api --paginate "repos/${{ github.repository }}/issues/${PR}/comments" \
           --jq ".[] | select(.body | startswith(\"${MARKER}\")) | .node_id" \
         | while read -r node_id; do
@@ -129,37 +162,47 @@ jobs:
             echo "Minimised ${node_id}"
           done
 
-        for ((part = 0; part < parts; part++)); do
-          body=.github/e2e-comment-${part}.md
-          attach=()
-          {
-            echo "$MARKER"
-            if [ "$parts" -gt 1 ]; then
-              echo "## E2E screenshots, ${SHELL_NAME} shell ($((part + 1)) of ${parts})"
-            else
-              echo "## E2E screenshots, ${SHELL_NAME} shell"
-            fi
-            echo
-            echo "Run [#${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) for ${{ github.event.pull_request.head.sha }}: **${OUTCOME}**"
-            echo
-            if [ -n "$COMMENT_TOKEN" ]; then
-              for shot in "${shots[@]:part*per_comment:per_comment}"; do
-                name="$(basename "${shot%.png}")"
-                echo "<details><summary>${name}</summary>"
-                echo
-                echo "![${name}](${shot})"
-                echo
-                echo "</details>"
-                attach+=(--attach "$shot")
-              done
-            else
-              echo "_${#shots[@]} screenshot(s) taken; attachments need the E2E_COMMENT_TOKEN secret, which is not available to this run._"
-            fi
-          } > "$body"
+        selected=$(( ${#attach_files[@]} + ${#missing[@]} + ${#over[@]} ))
+        if [ "$selected" -eq 0 ]; then
+          echo "The description selects no screenshots for the ${SHELL_NAME} shell; nothing is posted."
+          exit 0
+        fi
 
-          GH_TOKEN="${COMMENT_TOKEN:-$GITHUB_TOKEN}" gh pr comment "$PR" \
-            --body-file "$body" "${attach[@]}"
-        done
+        body="$RUNNER_TEMP/e2e-comment.md"
+        attach=()
+        {
+          echo "$MARKER"
+          echo "## E2E screenshots, ${SHELL_NAME} shell"
+          echo
+          echo "Run [#${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) for ${{ github.event.pull_request.head.sha }}: **${OUTCOME}**"
+          echo
+          if [ -n "$COMMENT_TOKEN" ]; then
+            for shot in "${attach_files[@]}"; do
+              name="$(basename "${shot%.png}")"
+              echo "<details><summary>${name}</summary>"
+              echo
+              echo "![${name}](${shot})"
+              echo
+              echo "</details>"
+              attach+=(--attach "$shot")
+            done
+          else
+            echo "_${#attach_files[@]} screenshot(s) selected; attachments need the E2E_COMMENT_TOKEN secret, which is not available to this run._"
+          fi
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo
+            echo "Not taken in this run: $(printf '`%s` ' "${missing[@]}")"
+          fi
+          if [ "${#over[@]}" -gt 0 ]; then
+            echo
+            echo "Not posted, over the limit of 10 a shell: $(printf '`%s` ' "${over[@]}")"
+          fi
+          echo
+          echo "Every screenshot is in the \`e2e-screenshots-${SHELL_NAME}\` artifact, and the job summary lists their names."
+        } > "$body"
+
+        GH_TOKEN="${COMMENT_TOKEN:-$GITHUB_TOKEN}" gh pr comment "$PR" \
+          --body-file "$body" "${attach[@]}"
 
     - name: Upload traces on failure
       uses: actions/upload-artifact@v7
