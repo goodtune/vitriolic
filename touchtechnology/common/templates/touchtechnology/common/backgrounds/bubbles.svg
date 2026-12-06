@@ -1,0 +1,225 @@
+<?xml version="1.0" encoding="UTF-8"?>{% comment %}
+Animated bokeh background, themed by the seven palette colours.
+Only validated #rrggbb values reach the custom properties below; see docs/backgrounds.md for the class contract.
+Every bubble rises from below the canvas to above it, glow included, so its restart is never seen.
+{% endcomment %}
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Animated bokeh bubbles">
+  <title>Animated bokeh background</title>
+  <style>
+    :root {
+      --background-dark: {{ palette.background_dark }};
+      --background-mid: {{ palette.background_mid }};
+      --background-light: {{ palette.background_light }};
+      --bubble-primary: {{ palette.bubble_primary }};
+      --bubble-secondary: {{ palette.bubble_secondary }};
+      --bubble-accent: {{ palette.bubble_accent }};
+      --bubble-highlight: {{ palette.bubble_highlight }};
+    }
+
+    /* Palette: colour classes on gradient stops, particles and glows. */
+    stop.background-dark { stop-color: var(--background-dark); }
+    stop.background-mid { stop-color: var(--background-mid); }
+    stop.background-light { stop-color: var(--background-light); }
+    stop.bubble-primary { stop-color: var(--bubble-primary); }
+    stop.bubble-secondary { stop-color: var(--bubble-secondary); }
+    stop.bubble-accent { stop-color: var(--bubble-accent); }
+    stop.bubble-highlight { stop-color: var(--bubble-highlight); }
+    .particle.bubble-primary, .background-glow.bubble-primary { fill: var(--bubble-primary); }
+    .particle.bubble-secondary, .background-glow.bubble-secondary { fill: var(--bubble-secondary); }
+    .particle.bubble-accent, .background-glow.bubble-accent { fill: var(--bubble-accent); }
+    .particle.bubble-highlight, .background-glow.bubble-highlight { fill: var(--bubble-highlight); }
+    .background { fill: url(#background); }
+    .bubble.bubble-primary { fill: url(#bubble-primary); }
+    .bubble.bubble-secondary { fill: url(#bubble-secondary); }
+    .bubble.bubble-accent { fill: url(#bubble-accent); }
+    .bubble.bubble-highlight { fill: url(#bubble-highlight); }
+
+    /* Motion: each bubble rises at its own speed and drifts on its own cycle. */
+    .rise { animation-timing-function: linear; animation-iteration-count: infinite; }
+    .drift { animation-timing-function: ease-in-out; animation-iteration-count: infinite; }
+    .rise-far { animation-name: rise-far; }
+    .rise-large { animation-name: rise-large; }
+    .rise-medium { animation-name: rise-medium; }
+    .rise-near { animation-name: rise-near; }
+    .rise-particles { animation-name: rise-particles; }
+    .drift-far-1 { animation-name: drift-far-1; }
+    .drift-far-2 { animation-name: drift-far-2; }
+    .drift-far-3 { animation-name: drift-far-3; }
+    .drift-large-1 { animation-name: drift-large-1; }
+    .drift-large-2 { animation-name: drift-large-2; }
+    .drift-large-3 { animation-name: drift-large-3; }
+    .drift-medium-1 { animation-name: drift-medium-1; }
+    .drift-medium-2 { animation-name: drift-medium-2; }
+    .drift-medium-3 { animation-name: drift-medium-3; }
+    .drift-near-1 { animation-name: drift-near-1; }
+    .drift-near-2 { animation-name: drift-near-2; }
+    .drift-near-3 { animation-name: drift-near-3; }
+    .drift-particles-1 { animation-name: drift-particles-1; }
+    .drift-particles-2 { animation-name: drift-particles-2; }
+    .drift-particles-3 { animation-name: drift-particles-3; }
+    @keyframes rise-far { from { transform: translateY(0); } to { transform: translateY(-1456px); } }
+    @keyframes drift-far-1 { 0%, 100% { transform: translateX(0); } 35% { transform: translateX(90px); } 70% { transform: translateX(-54px); } }
+    @keyframes drift-far-2 { 0%, 100% { transform: translateX(0); } 35% { transform: translateX(-63px); } 70% { transform: translateX(81px); } }
+    @keyframes drift-far-3 { 0%, 100% { transform: translateX(0); } 35% { transform: translateX(45px); } 70% { transform: translateX(-90px); } }
+    @keyframes rise-large { from { transform: translateY(0); } to { transform: translateY(-1291px); } }
+    @keyframes drift-large-1 { 0%, 100% { transform: translateX(0); } 35% { transform: translateX(75px); } 70% { transform: translateX(-45px); } }
+    @keyframes drift-large-2 { 0%, 100% { transform: translateX(0); } 35% { transform: translateX(-52.5px); } 70% { transform: translateX(67.5px); } }
+    @keyframes drift-large-3 { 0%, 100% { transform: translateX(0); } 35% { transform: translateX(37.5px); } 70% { transform: translateX(-75px); } }
+    @keyframes rise-medium { from { transform: translateY(0); } to { transform: translateY(-1190px); } }
+    @keyframes drift-medium-1 { 0%, 100% { transform: translateX(0); } 35% { transform: translateX(60px); } 70% { transform: translateX(-36px); } }
+    @keyframes drift-medium-2 { 0%, 100% { transform: translateX(0); } 35% { transform: translateX(-42px); } 70% { transform: translateX(54px); } }
+    @keyframes drift-medium-3 { 0%, 100% { transform: translateX(0); } 35% { transform: translateX(30px); } 70% { transform: translateX(-60px); } }
+    @keyframes rise-near { from { transform: translateY(0); } to { transform: translateY(-1144px); } }
+    @keyframes drift-near-1 { 0%, 100% { transform: translateX(0); } 35% { transform: translateX(45px); } 70% { transform: translateX(-27px); } }
+    @keyframes drift-near-2 { 0%, 100% { transform: translateX(0); } 35% { transform: translateX(-31.5px); } 70% { transform: translateX(40.5px); } }
+    @keyframes drift-near-3 { 0%, 100% { transform: translateX(0); } 35% { transform: translateX(22.5px); } 70% { transform: translateX(-45px); } }
+    @keyframes rise-particles { from { transform: translateY(0); } to { transform: translateY(-1102px); } }
+    @keyframes drift-particles-1 { 0%, 100% { transform: translateX(0); } 35% { transform: translateX(30px); } 70% { transform: translateX(-18px); } }
+    @keyframes drift-particles-2 { 0%, 100% { transform: translateX(0); } 35% { transform: translateX(-21px); } 70% { transform: translateX(27px); } }
+    @keyframes drift-particles-3 { 0%, 100% { transform: translateX(0); } 35% { transform: translateX(15px); } 70% { transform: translateX(-30px); } }
+
+    /* Reduced motion: hold every bubble where it is, a still composition. */
+    @media (prefers-reduced-motion: reduce) {
+      .rise, .drift { animation-play-state: paused; }
+    }
+  </style>
+
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="0.82" y2="1">
+      <stop class="background-dark" offset="0"/>
+      <stop class="background-mid" offset="0.28"/>
+      <stop class="background-light" offset="0.62"/>
+      <stop class="background-mid" offset="1"/>
+    </linearGradient>
+    <radialGradient id="glow-primary" cx="48%" cy="78%" r="68%">
+      <stop class="bubble-primary" offset="0" stop-opacity="0.82"/>
+      <stop class="background-light" offset="0.34" stop-opacity="0.48"/>
+      <stop class="background-dark" offset="1" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow-accent" cx="62%" cy="38%" r="55%">
+      <stop class="bubble-accent" offset="0" stop-opacity="0.2"/>
+      <stop class="bubble-secondary" offset="0.5" stop-opacity="0.08"/>
+      <stop class="background-dark" offset="1" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="vignette" cx="50%" cy="56%" r="76%">
+      <stop class="background-dark" offset="0.47" stop-opacity="0"/>
+      <stop class="background-dark" offset="0.82" stop-opacity="0.36"/>
+      <stop class="background-dark" offset="1" stop-opacity="0.72"/>
+    </radialGradient>
+
+    <radialGradient id="bubble-secondary" cx="36%" cy="30%" r="70%">
+      <stop class="bubble-highlight" offset="0" stop-opacity="0.96"/>
+      <stop class="bubble-secondary" offset="0.38" stop-opacity="0.83"/>
+      <stop class="bubble-primary" offset="1" stop-opacity="0.08"/>
+    </radialGradient>
+    <radialGradient id="bubble-accent" cx="36%" cy="29%" r="72%">
+      <stop class="bubble-highlight" offset="0" stop-opacity="1"/>
+      <stop class="bubble-accent" offset="0.4" stop-opacity="0.92"/>
+      <stop class="bubble-accent" offset="1" stop-opacity="0.08"/>
+    </radialGradient>
+    <radialGradient id="bubble-primary" cx="35%" cy="27%" r="74%">
+      <stop class="bubble-secondary" offset="0" stop-opacity="0.9"/>
+      <stop class="bubble-primary" offset="0.42" stop-opacity="0.72"/>
+      <stop class="bubble-primary" offset="1" stop-opacity="0.06"/>
+    </radialGradient>
+    <radialGradient id="bubble-highlight" cx="35%" cy="27%" r="74%">
+      <stop class="bubble-highlight" offset="0" stop-opacity="0.9"/>
+      <stop class="bubble-highlight" offset="0.45" stop-opacity="0.68"/>
+      <stop class="bubble-secondary" offset="1" stop-opacity="0.05"/>
+    </radialGradient>
+
+    <filter id="blur-far" x="-80%" y="-80%" width="260%" height="260%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="19"/>
+    </filter>
+    <filter id="blur-large" x="-70%" y="-70%" width="240%" height="240%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="9.5"/>
+    </filter>
+    <filter id="blur-medium" x="-60%" y="-60%" width="220%" height="220%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="4"/>
+    </filter>
+    <filter id="glow-near" x="-80%" y="-80%" width="260%" height="260%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="3.5" result="halo"/>
+      <feMerge><feMergeNode in="halo"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="grain" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="1.44" numOctaves="2" seed="17" stitchTiles="stitch"/>
+      <feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 .08 0"/>
+    </filter>
+  </defs>
+
+  <rect class="background" width="1920" height="1080"/>
+  <rect class="background-glow" width="1920" height="1080" fill="url(#glow-primary)"/>
+  <rect class="background-glow" width="1920" height="1080" fill="url(#glow-accent)"/>
+
+  <g id="layer-far" class="layer" opacity="0.72">
+    <g transform="translate(125 1268)"><g class="rise rise-far" style="animation-duration: 42.9s; animation-delay: -32.7s"><g class="drift drift-far-1" style="animation-duration: 23.6s; animation-delay: 0s"><circle class="bubble bubble-far bubble-primary" r="125" opacity="0.42" filter="url(#blur-far)"/></g></g></g>
+    <g transform="translate(452.5 1268)"><g class="rise rise-far" style="animation-duration: 49.3s; animation-delay: -12.3s"><g class="drift drift-far-2" style="animation-duration: 43.9s; animation-delay: -21.1s; animation-direction: reverse"><circle class="bubble bubble-far bubble-secondary" r="112.5" opacity="0.48" filter="url(#blur-far)"/></g></g></g>
+    <g transform="translate(790 1268)"><g class="rise rise-far" style="animation-duration: 46.5s; animation-delay: -38.5s"><g class="drift drift-far-3" style="animation-duration: 57.1s; animation-delay: -39.8s"><circle class="bubble bubble-far bubble-primary" r="125" opacity="0.42" filter="url(#blur-far)"/></g></g></g>
+    <g transform="translate(1187.5 1268)"><g class="rise rise-far" style="animation-duration: 52.2s; animation-delay: -23.3s"><g class="drift drift-far-1" style="animation-duration: 37.6s; animation-delay: -14.9s; animation-direction: reverse"><circle class="bubble bubble-far bubble-secondary" r="112.5" opacity="0.48" filter="url(#blur-far)"/></g></g></g>
+    <g transform="translate(1595 1268)"><g class="rise rise-far" style="animation-duration: 48.3s; animation-delay: -41.6s"><g class="drift drift-far-2" style="animation-duration: 51.2s; animation-delay: -34.5s"><circle class="bubble bubble-far bubble-primary" r="125" opacity="0.42" filter="url(#blur-far)"/></g></g></g>
+    <g transform="translate(1827.5 1268)"><g class="rise rise-far" style="animation-duration: 54.9s; animation-delay: -6.7s"><g class="drift drift-far-3" style="animation-duration: 30.2s; animation-delay: -7.8s; animation-direction: reverse"><circle class="bubble bubble-far bubble-secondary" r="112.5" opacity="0.48" filter="url(#blur-far)"/></g></g></g>
+  </g>
+
+  <g id="layer-large" class="layer">
+    <g transform="translate(55 1185.5)"><g class="rise rise-large" style="animation-duration: 28.3s; animation-delay: -19.9s"><g class="drift drift-large-1" style="animation-duration: 15.6s; animation-delay: 0s"><circle class="bubble bubble-mid bubble-accent" r="56" opacity="0.66" filter="url(#blur-large)"/></g></g></g>
+    <g transform="translate(280 1185.5)"><g class="rise rise-large" style="animation-duration: 34.2s; animation-delay: -7.3s"><g class="drift drift-large-2" style="animation-duration: 30.5s; animation-delay: -14.7s; animation-direction: reverse"><circle class="bubble bubble-mid bubble-primary" r="71" opacity="0.58" filter="url(#blur-large)"/></g></g></g>
+    <g transform="translate(535 1185.5)"><g class="rise rise-large" style="animation-duration: 30.3s; animation-delay: -25.1s"><g class="drift drift-large-3" style="animation-duration: 37.3s; animation-delay: -26s"><circle class="bubble bubble-mid bubble-secondary" r="65" opacity="0.62" filter="url(#blur-large)"/></g></g></g>
+    <g transform="translate(715 1185.5)"><g class="rise rise-large" style="animation-duration: 37.3s; animation-delay: -14.5s"><g class="drift drift-large-1" style="animation-duration: 26.8s; animation-delay: -10.6s; animation-direction: reverse"><circle class="bubble bubble-mid bubble-accent" r="56" opacity="0.66" filter="url(#blur-large)"/></g></g></g>
+    <g transform="translate(940 1185.5)"><g class="rise rise-large" style="animation-duration: 32.3s; animation-delay: -29.2s"><g class="drift drift-large-2" style="animation-duration: 34.3s; animation-delay: -23.1s"><circle class="bubble bubble-mid bubble-primary" r="71" opacity="0.58" filter="url(#blur-large)"/></g></g></g>
+    <g transform="translate(1120 1185.5)"><g class="rise rise-large" style="animation-duration: 35.4s; animation-delay: -5.2s"><g class="drift drift-large-3" style="animation-duration: 19.5s; animation-delay: -5.1s; animation-direction: reverse"><circle class="bubble bubble-mid bubble-secondary" r="65" opacity="0.62" filter="url(#blur-large)"/></g></g></g>
+    <g transform="translate(1355 1185.5)"><g class="rise rise-large" style="animation-duration: 29.4s; animation-delay: -16.8s"><g class="drift drift-large-1" style="animation-duration: 26.2s; animation-delay: -16.8s"><circle class="bubble bubble-mid bubble-accent" r="56" opacity="0.66" filter="url(#blur-large)"/></g></g></g>
+    <g transform="translate(1552.5 1185.5)"><g class="rise rise-large" style="animation-duration: 38.2s; animation-delay: -32s"><g class="drift drift-large-2" style="animation-duration: 47s; animation-delay: 0s; animation-direction: reverse"><circle class="bubble bubble-mid bubble-primary" r="71" opacity="0.58" filter="url(#blur-large)"/></g></g></g>
+    <g transform="translate(1755 1185.5)"><g class="rise rise-large" style="animation-duration: 33.4s; animation-delay: -9.4s"><g class="drift drift-large-3" style="animation-duration: 24s; animation-delay: -14.3s"><circle class="bubble bubble-mid bubble-secondary" r="65" opacity="0.62" filter="url(#blur-large)"/></g></g></g>
+  </g>
+
+  <g id="layer-medium" class="layer">
+    <g transform="translate(102.5 1135)"><g class="rise rise-medium" style="animation-duration: 23.1s; animation-delay: -4s"><g class="drift drift-medium-1" style="animation-duration: 12.7s; animation-delay: 0s"><circle class="bubble bubble-mid bubble-secondary" r="34.5" opacity="0.76" filter="url(#blur-medium)"/></g></g></g>
+    <g transform="translate(215 1135)"><g class="rise rise-medium" style="animation-duration: 26.1s; animation-delay: -21.1s"><g class="drift drift-medium-2" style="animation-duration: 23.2s; animation-delay: -11.2s; animation-direction: reverse"><circle class="bubble bubble-mid bubble-accent" r="27.5" opacity="0.84" filter="url(#blur-medium)"/></g></g></g>
+    <g transform="translate(395 1135)"><g class="rise rise-medium" style="animation-duration: 29.9s; animation-delay: -12.9s"><g class="drift drift-medium-3" style="animation-duration: 36.7s; animation-delay: -25.6s"><circle class="bubble bubble-mid bubble-primary" r="37" opacity="0.7" filter="url(#blur-medium)"/></g></g></g>
+    <g transform="translate(590 1135)"><g class="rise rise-medium" style="animation-duration: 24.1s; animation-delay: -17.1s"><g class="drift drift-medium-1" style="animation-duration: 17.4s; animation-delay: -6.9s; animation-direction: reverse"><circle class="bubble bubble-mid bubble-accent" r="27.5" opacity="0.84" filter="url(#blur-medium)"/></g></g></g>
+    <g transform="translate(755 1135)"><g class="rise rise-medium" style="animation-duration: 27.8s; animation-delay: -6s"><g class="drift drift-medium-2" style="animation-duration: 29.4s; animation-delay: -19.8s"><circle class="bubble bubble-mid bubble-secondary" r="34.5" opacity="0.76" filter="url(#blur-medium)"/></g></g></g>
+    <g transform="translate(887.5 1135)"><g class="rise rise-medium" style="animation-duration: 25.1s; animation-delay: -22.1s"><g class="drift drift-medium-3" style="animation-duration: 13.8s; animation-delay: -3.6s; animation-direction: reverse"><circle class="bubble bubble-mid bubble-primary" r="37" opacity="0.7" filter="url(#blur-medium)"/></g></g></g>
+    <g transform="translate(1042.5 1135)"><g class="rise rise-medium" style="animation-duration: 30.9s; animation-delay: -11.9s"><g class="drift drift-medium-1" style="animation-duration: 27.5s; animation-delay: -17.6s"><circle class="bubble bubble-mid bubble-accent" r="27.5" opacity="0.84" filter="url(#blur-medium)"/></g></g></g>
+    <g transform="translate(1245 1135)"><g class="rise rise-medium" style="animation-duration: 27s; animation-delay: -25s"><g class="drift drift-medium-2" style="animation-duration: 33.2s; animation-delay: 0s; animation-direction: reverse"><circle class="bubble bubble-mid bubble-secondary" r="34.5" opacity="0.76" filter="url(#blur-medium)"/></g></g></g>
+    <g transform="translate(1420 1135)"><g class="rise rise-medium" style="animation-duration: 28.8s; animation-delay: -7.9s"><g class="drift drift-medium-3" style="animation-duration: 20.7s; animation-delay: -12.3s"><circle class="bubble bubble-mid bubble-primary" r="37" opacity="0.7" filter="url(#blur-medium)"/></g></g></g>
+    <g transform="translate(1630 1135)"><g class="rise rise-medium" style="animation-duration: 22.1s; animation-delay: -15.1s"><g class="drift drift-medium-1" style="animation-duration: 23.4s; animation-delay: -18.9s; animation-direction: reverse"><circle class="bubble bubble-mid bubble-accent" r="27.5" opacity="0.84" filter="url(#blur-medium)"/></g></g></g>
+    <g transform="translate(1840 1135)"><g class="rise rise-medium" style="animation-duration: 31.9s; animation-delay: -26.9s"><g class="drift drift-medium-2" style="animation-duration: 17.5s; animation-delay: -9.1s"><circle class="bubble bubble-mid bubble-secondary" r="34.5" opacity="0.76" filter="url(#blur-medium)"/></g></g></g>
+  </g>
+
+  <g id="layer-near" class="layer">
+    <g transform="translate(45 1112)"><g class="rise rise-near" style="animation-duration: 17.9s; animation-delay: -10.9s"><g class="drift drift-near-1" style="animation-duration: 9.8s; animation-delay: 0s"><circle class="bubble bubble-near bubble-accent" r="12" opacity="0.96" filter="url(#glow-near)"/></g></g></g>
+    <g transform="translate(160 1112)"><g class="rise rise-near" style="animation-duration: 20.8s; animation-delay: -3s"><g class="drift drift-near-2" style="animation-duration: 18.5s; animation-delay: -8.9s; animation-direction: reverse"><circle class="bubble bubble-near bubble-secondary" r="15.5" opacity="0.9" filter="url(#glow-near)"/></g></g></g>
+    <g transform="translate(337.5 1112)"><g class="rise rise-near" style="animation-duration: 17s; animation-delay: -14s"><g class="drift drift-near-3" style="animation-duration: 20.9s; animation-delay: -14.6s"><circle class="bubble bubble-near bubble-highlight" r="9.5" opacity="0.92" filter="url(#glow-near)"/></g></g></g>
+    <g transform="translate(475 1112)"><g class="rise rise-near" style="animation-duration: 19.8s; animation-delay: -7.9s"><g class="drift drift-near-1" style="animation-duration: 14.3s; animation-delay: -5.7s; animation-direction: reverse"><circle class="bubble bubble-near bubble-accent" r="12" opacity="0.96" filter="url(#glow-near)"/></g></g></g>
+    <g transform="translate(642.5 1112)"><g class="rise rise-near" style="animation-duration: 22s; animation-delay: -18s"><g class="drift drift-near-2" style="animation-duration: 23.3s; animation-delay: -15.7s"><circle class="bubble bubble-near bubble-secondary" r="15.5" opacity="0.9" filter="url(#glow-near)"/></g></g></g>
+    <g transform="translate(807.5 1112)"><g class="rise rise-near" style="animation-duration: 18.8s; animation-delay: -5s"><g class="drift drift-near-3" style="animation-duration: 10.4s; animation-delay: -2.7s; animation-direction: reverse"><circle class="bubble bubble-near bubble-highlight" r="9.5" opacity="0.92" filter="url(#glow-near)"/></g></g></g>
+    <g transform="translate(970 1112)"><g class="rise rise-near" style="animation-duration: 22.9s; animation-delay: -15.9s"><g class="drift drift-near-1" style="animation-duration: 20.4s; animation-delay: -13.1s"><circle class="bubble bubble-near bubble-accent" r="12" opacity="0.96" filter="url(#glow-near)"/></g></g></g>
+    <g transform="translate(1105 1112)"><g class="rise rise-near" style="animation-duration: 18.5s; animation-delay: -9s"><g class="drift drift-near-2" style="animation-duration: 22.7s; animation-delay: 0s; animation-direction: reverse"><circle class="bubble bubble-near bubble-secondary" r="15.5" opacity="0.9" filter="url(#glow-near)"/></g></g></g>
+    <g transform="translate(1292.5 1112)"><g class="rise rise-near" style="animation-duration: 21.3s; animation-delay: -19.8s"><g class="drift drift-near-3" style="animation-duration: 15.3s; animation-delay: -9.1s"><circle class="bubble bubble-near bubble-highlight" r="9.5" opacity="0.92" filter="url(#glow-near)"/></g></g></g>
+    <g transform="translate(1457.5 1112)"><g class="rise rise-near" style="animation-duration: 17.5s; animation-delay: -6s"><g class="drift drift-near-1" style="animation-duration: 18.5s; animation-delay: -15s; animation-direction: reverse"><circle class="bubble bubble-near bubble-accent" r="12" opacity="0.96" filter="url(#glow-near)"/></g></g></g>
+    <g transform="translate(1685 1112)"><g class="rise rise-near" style="animation-duration: 20.3s; animation-delay: -12.9s"><g class="drift drift-near-2" style="animation-duration: 11.2s; animation-delay: -5.8s"><circle class="bubble bubble-near bubble-secondary" r="15.5" opacity="0.9" filter="url(#glow-near)"/></g></g></g>
+    <g transform="translate(1875 1112)"><g class="rise rise-near" style="animation-duration: 22.4s; animation-delay: -2s"><g class="drift drift-near-3" style="animation-duration: 19.9s; animation-delay: -16s; animation-direction: reverse"><circle class="bubble bubble-near bubble-highlight" r="9.5" opacity="0.92" filter="url(#glow-near)"/></g></g></g>
+  </g>
+
+  <g id="layer-particles" class="layer">
+    <g transform="translate(75 1091)"><g class="rise rise-particles" style="animation-duration: 12.8s; animation-delay: -8.9s"><g class="drift drift-particles-1" style="animation-duration: 7.1s; animation-delay: 0s"><circle class="particle bubble-highlight" r="2.5" opacity="0.9"/></g></g></g>
+    <g transform="translate(192.5 1091)"><g class="rise rise-particles" style="animation-duration: 15.8s; animation-delay: -4s"><g class="drift drift-particles-2" style="animation-duration: 14.1s; animation-delay: -6.8s; animation-direction: reverse"><circle class="particle bubble-accent" r="4" opacity="0.98"/></g></g></g>
+    <g transform="translate(305 1091)"><g class="rise rise-particles" style="animation-duration: 14.3s; animation-delay: -11.9s"><g class="drift drift-particles-3" style="animation-duration: 17.6s; animation-delay: -12.3s"><circle class="particle bubble-secondary" r="5" opacity="0.94"/></g></g></g>
+    <g transform="translate(435 1091)"><g class="rise rise-particles" style="animation-duration: 16.8s; animation-delay: -6.9s"><g class="drift drift-particles-1" style="animation-duration: 12.1s; animation-delay: -4.8s; animation-direction: reverse"><circle class="particle bubble-highlight" r="2.5" opacity="0.9"/></g></g></g>
+    <g transform="translate(560 1091)"><g class="rise rise-particles" style="animation-duration: 14.8s; animation-delay: -2s"><g class="drift drift-particles-2" style="animation-duration: 15.7s; animation-delay: -10.6s"><circle class="particle bubble-accent" r="4" opacity="0.98"/></g></g></g>
+    <g transform="translate(677.5 1091)"><g class="rise rise-particles" style="animation-duration: 17.8s; animation-delay: -14.8s"><g class="drift drift-particles-3" style="animation-duration: 9.8s; animation-delay: -2.5s; animation-direction: reverse"><circle class="particle bubble-secondary" r="5" opacity="0.94"/></g></g></g>
+    <g transform="translate(825 1091)"><g class="rise rise-particles" style="animation-duration: 13.3s; animation-delay: -4.9s"><g class="drift drift-particles-1" style="animation-duration: 11.9s; animation-delay: -7.6s"><circle class="particle bubble-highlight" r="2.5" opacity="0.9"/></g></g></g>
+    <g transform="translate(937.5 1091)"><g class="rise rise-particles" style="animation-duration: 16.3s; animation-delay: -10.9s"><g class="drift drift-particles-2" style="animation-duration: 20.1s; animation-delay: 0s; animation-direction: reverse"><circle class="particle bubble-accent" r="4" opacity="0.98"/></g></g></g>
+    <g transform="translate(1070 1091)"><g class="rise rise-particles" style="animation-duration: 13.8s; animation-delay: -7.9s"><g class="drift drift-particles-3" style="animation-duration: 10s; animation-delay: -5.9s"><circle class="particle bubble-secondary" r="5" opacity="0.94"/></g></g></g>
+    <g transform="translate(1205 1091)"><g class="rise rise-particles" style="animation-duration: 17.3s; animation-delay: -13.8s"><g class="drift drift-particles-1" style="animation-duration: 18.3s; animation-delay: -14.8s; animation-direction: reverse"><circle class="particle bubble-highlight" r="2.5" opacity="0.9"/></g></g></g>
+    <g transform="translate(1330 1091)"><g class="rise rise-particles" style="animation-duration: 15.3s; animation-delay: -3s"><g class="drift drift-particles-2" style="animation-duration: 8.4s; animation-delay: -4.4s"><circle class="particle bubble-accent" r="4" opacity="0.98"/></g></g></g>
+    <g transform="translate(1467.5 1091)"><g class="rise rise-particles" style="animation-duration: 18.3s; animation-delay: -15.8s"><g class="drift drift-particles-3" style="animation-duration: 16.3s; animation-delay: -13.1s; animation-direction: reverse"><circle class="particle bubble-secondary" r="5" opacity="0.94"/></g></g></g>
+    <g transform="translate(1605 1091)"><g class="rise rise-particles" style="animation-duration: 13.6s; animation-delay: -5.9s"><g class="drift drift-particles-1" style="animation-duration: 16.8s; animation-delay: -1.9s"><circle class="particle bubble-highlight" r="2.5" opacity="0.9"/></g></g></g>
+    <g transform="translate(1727.5 1091)"><g class="rise rise-particles" style="animation-duration: 16.6s; animation-delay: -12.8s"><g class="drift drift-particles-2" style="animation-duration: 12s; animation-delay: -9.5s; animation-direction: reverse"><circle class="particle bubble-accent" r="4" opacity="0.98"/></g></g></g>
+    <g transform="translate(1860 1091)"><g class="rise rise-particles" style="animation-duration: 14.6s; animation-delay: -9.9s"><g class="drift drift-particles-3" style="animation-duration: 15.5s; animation-delay: 0s"><circle class="particle bubble-secondary" r="5" opacity="0.94"/></g></g></g>
+  </g>
+
+  <rect width="1920" height="1080" filter="url(#grain)" opacity="0.22"/>
+  <rect class="background-shade" width="1920" height="1080" fill="url(#vignette)"/>
+  <ellipse class="background-glow bubble-primary" cx="925" cy="1090" rx="680" ry="235" opacity="0.1" filter="url(#blur-far)"/>
+</svg>
