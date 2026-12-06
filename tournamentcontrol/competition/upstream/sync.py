@@ -492,6 +492,7 @@ class _DivisionReconciler:
         self._tba: dict[int, UndecidedTeam] = {}
         self._venues: dict[str, Venue] = {}
         self._grounds: dict[tuple[int, str], Ground] = {}
+        self._venue_ground_cache: dict[int, tuple[set[int], Optional[Ground]]] = {}
 
     def apply(self) -> None:
         _set_attrs(
@@ -744,7 +745,7 @@ class _DivisionReconciler:
 
         tzinfo = self._tzinfo(remote)
         local_dt = remote.start.astimezone(tzinfo) if remote.start else None
-        play_at = self._play_at(remote)
+        play_at = self._play_at(remote, match)
 
         # Foreign keys are compared and assigned by id so that a Ground
         # (a Place subclass) is not reported as differing from the Place
@@ -836,13 +837,52 @@ class _DivisionReconciler:
 
     # -- venues ------------------------------------------------------------
 
-    def _play_at(self, remote: RemoteMatch):
+    def _play_at(self, remote: RemoteMatch, match: Match):
+        """
+        Where ``match`` is played: the ground of the provider's field if it
+        names one; else a ground of the venue an administrator moved the
+        match to; else the venue's ground titled like the venue, if any;
+        else the venue.
+        """
         if remote.venue is None:
             return None
         venue = self._venue(remote)
         if remote.field:
             return self._ground(venue, remote.field)
-        return venue
+        ground_ids, same_named = self._venue_grounds(venue)
+        if match.play_at_id in ground_ids:
+            return match.play_at
+        return same_named or venue
+
+    def _venue_grounds(self, venue: Venue) -> tuple[set[int], Optional[Ground]]:
+        """
+        The ids of ``venue``'s grounds, and its ground titled like it unless
+        that ground would show matches in another time zone. The sync never
+        creates that ground.
+        """
+        cached = self._venue_ground_cache.get(venue.pk)
+        if cached is not None:
+            return cached
+        ground_ids = set(venue.grounds.values_list("pk", flat=True))
+        same_named = venue.grounds.filter(title__iexact=venue.title).first()
+        # Pages, feeds and calendars show a match in its place's own zone,
+        # else the season's, so a ground with none does not take the venue's.
+        season_zone = self.season.timezone
+        if same_named is not None and str(same_named.timezone or season_zone) != str(
+            venue.timezone or season_zone
+        ):
+            self.result.warn(
+                "Ground %r of venue %r is not in the venue's time zone, so "
+                "matches with no field are left on the venue; give the ground "
+                "the venue's time zone to use it.",
+                same_named.title,
+                venue.title,
+            )
+            same_named = None
+        if same_named is not None:
+            self._grounds[(venue.pk, same_named.title.lower())] = same_named
+        self._venue_ground_cache[venue.pk] = (ground_ids, same_named)
+        return ground_ids, same_named
 
     def _venue(self, remote: RemoteMatch) -> Venue:
         key = remote.venue.name.lower()

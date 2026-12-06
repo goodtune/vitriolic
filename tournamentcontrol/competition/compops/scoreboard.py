@@ -450,10 +450,16 @@ def board_match(ground, now):
 
 def team_code(match, side):
     """
-    A few letters for a team, for where its logo would go: its club's
-    abbreviation, else the start of its name.
+    A few letters for a team, for where its logo would go: the team's own
+    abbreviation, else its club's, else the start of its name. A side with
+    no team yet is "TBA".
+
+    The code is a label only. Anything keyed on the club (a flag, say) reads
+    ``team.club.abbreviation`` itself, not this.
     """
     team = getattr(match, f"{side}_team")
+    if team is not None and team.abbreviation:
+        return team.abbreviation
     club = team.club if team is not None else None
     if club is not None and club.abbreviation:
         return club.abbreviation
@@ -590,7 +596,7 @@ def plain_context(context):
     # What every scoreboard page needs, whatever it looks like.
     plain["attrs"] = format_html(
         'data-signals__ifmissing="{{board: \'{}\'}}" data-indicator="connected" '
-        "data-effect=\"@get('{}', {{retryMaxCount: 1000}})\"",
+        "data-init=\"@get('{}', {{retryMaxCount: 1000}})\"",
         context["variant"],
         context["events_url"],
     )

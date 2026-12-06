@@ -10,7 +10,7 @@ SCOPES = (
 
 
 class Migration(migrations.Migration):
-    dependencies = [("competition", "0078_matchevent")]
+    dependencies = [("competition", "0079_team_abbreviation")]
 
     operations = [
         migrations.AddField(

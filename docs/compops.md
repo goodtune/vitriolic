@@ -76,6 +76,8 @@ Every ground of a season has a scoreboard: the score of the match being played, 
 
 `compops:scoreboard-index` lists a season's grounds with a link to each page.
 
+The board, the overlay and their events are served for a disabled competition or season and for a draft division, on purpose: a screen at the ground must not go dark because of a publishing switch (see [What the public site shows](visibility.md)).
+
 ### The score
 
 The scoreboard keeps a progress score on the match (`home_team_progress_score` and `away_team_progress_score`).
@@ -199,7 +201,8 @@ Like the timing, the name is the match's own if it has one, else its stage's, el
 
 The server works out where the clock is each time it renders the board, and the page's script counts on from the same numbers.
 The server sends its own time too, with each board and every 10 seconds (`COMPOPS_SCOREBOARD_SYNC`) down the board's event stream, so a screen whose clock is wrong, or drifts, still counts the official time.
-The script goes by the last few times it was sent, so a correction takes effect within a minute.
+The script goes by the times it was sent in the last two minutes, and takes a correction up gradually, so the clock does not stall or skip when one arrives; a clock that is more than two seconds out is put right at once.
+The script draws the clock only when what it shows is due to change, and again before the next frame whenever a live update changes the page, so the board never shows the time the server drew it with.
 
 ### The timekeeper
 
@@ -239,7 +242,15 @@ Override the small templates the board includes, in `tournamentcontrol/competiti
 Leave `scoreboard.html` as it is.
 The live updates find the score, the clock and the dots by the ids in its `board` partial, and the script counts the clock from the data attributes of `#sb-clock`.
 
-No model has a logo yet, so `_logo.html` shows a few letters for the team: its club's abbreviation, else the start of its name.
+No model has a logo yet, so `_logo.html` shows a few letters for the team, its `code`.
+The code is the first of these that is set:
+
+1. the team's own abbreviation
+2. its club's abbreviation
+3. the first three letters or digits of its name, in upper case, which is "TBA" for a side not yet decided
+
+The code is a label for the board, not a key for a flag or a club.
+A template that shows something for the club, such as a flag, reads `team.club.abbreviation` itself.
 
 A project can also replace the whole page for every board of the site: put its own `tournamentcontrol/competition/compops/scoreboard.html` ahead of this one on the template path.
 That template must keep the `board` partial, and inside it the ids and the data attributes of `#sb-clock`.

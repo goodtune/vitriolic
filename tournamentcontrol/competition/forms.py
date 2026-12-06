@@ -1327,6 +1327,7 @@ class TeamForm(UpstreamTitleMixin, SuperUserSlugMixin, ModelForm):
             "club",
             "title",
             "short_title",
+            "abbreviation",
             "copy",
             "names_locked",
             "slug",
@@ -1338,6 +1339,7 @@ class TeamForm(UpstreamTitleMixin, SuperUserSlugMixin, ModelForm):
         labels = {
             "title": _("Name"),
             "short_title": _("Abbreviation"),
+            "abbreviation": _("Scoreboard abbreviation"),
             "names_locked": _("Name is locked"),
             "copy": _("Notes (Public)"),
         }

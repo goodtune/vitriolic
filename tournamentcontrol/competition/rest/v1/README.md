@@ -8,6 +8,11 @@ The Competition API is accessible at `/api/v1/` as part of the unified REST API 
 
 ### Core competition endpoints
 
+The competition, season, division and stage endpoints serve what the public site shows.
+They leave out disabled competitions, disabled seasons and draft divisions, in their lists and in the seasons and divisions they nest, and a hidden one answers 404 by its address.
+A superuser, or a staff user who may change seasons or divisions, also sees what they may preview, and every response to a superuser or staff user is sent with `Cache-Control: private` and `Vary: Cookie`.
+See `docs/visibility.md`.
+
 #### Competitions
 - `GET /api/v1/competitions/` - List all competitions
 - `GET /api/v1/competitions/{slug}/` - Get competition details

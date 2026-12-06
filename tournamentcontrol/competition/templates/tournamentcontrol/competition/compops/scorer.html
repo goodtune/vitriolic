@@ -2,7 +2,7 @@
 {% load static tz %}
 {% block title %}Scorer · {{ ground.title }}{% endblock %}
 {% block extracss %}<link rel="stylesheet" href="{% static 'tournamentcontrol/competition/compops/scoreboard.css' %}">{% endblock %}
-{% block body_attrs %}class="scorer" data-signals__ifmissing="{board: 'scorer', pick: 0}" data-indicator="connected" data-effect="@get('{{ events_url }}', {retryMaxCount: 1000})"{% endblock %}
+{% block body_attrs %}class="scorer" data-signals__ifmissing="{board: 'scorer', pick: 0}" data-indicator="connected" data-init="@get('{{ events_url }}', {retryMaxCount: 1000})"{% endblock %}
 {% block body %}{% timezone tzinfo %}
 <header class="topbar">
 	<span class="brand">SCORER</span>

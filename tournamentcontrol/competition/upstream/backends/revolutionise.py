@@ -91,6 +91,9 @@ TIME_RE = re.compile(r"\b(\d{1,2})[:.](\d{2})\s*([AaPp][Mm])?(?!\d)")
 TZID_RE = re.compile(r"^DTSTART;TZID=(?P<tzid>[^:;]+)", re.MULTILINE)
 MAP_EMBED_RE = re.compile(r"!2d(?P<lng>-?\d+(?:\.\d+)?)!3d(?P<lat>-?\d+(?:\.\d+)?)")
 NO_DRAWS_TEXT = "There are no draws to show"
+# A fixture card's columns: ``col-md`` and ``col-md-<n>``. BeautifulSoup
+# matches a class pattern against each class of a tag in turn.
+DATE_COLUMN_RE = re.compile(r"^col-md(-\d+)?$")
 
 # A round whose name says it is part of the finals series. Regular rounds are
 # "Round <n>"; the site lets an organisation name any round, so this is a
@@ -456,6 +459,15 @@ class RevolutioniseClient(HttpClient):
 
         if not fixtures and not byes and NO_DRAWS_TEXT not in _text(card):
             raise UpstreamResponseError(f"Round page {page_url} listed no fixtures")
+        # A dated round none of whose fixtures has a date is a page the parser
+        # no longer understands, not a round of unscheduled games: returning
+        # it would clear every stored kick-off of the round. A single undated
+        # game, or a round the organisation has not dated yet, is normal.
+        if dates and fixtures and all(f.date is None for f in fixtures):
+            raise UpstreamResponseError(
+                f"Round page {page_url} is dated but no fixture date could be "
+                "read from it; the page's layout may have changed"
+            )
         return RoundDetail(dates=dates, fixtures=tuple(fixtures), byes=tuple(byes))
 
     # -- ladder --------------------------------------------------------------
@@ -625,10 +637,20 @@ def _parse_fixture(node, page_url: str) -> Fixture:
         if match:
             home_score, away_score = int(match.group("home")), int(match.group("away"))
 
-    # The date/time column is the first text block of the card.
-    when = node.find("div", class_="col-md")
-    when_text = _text(when) if when is not None else ""
-    dates = _parse_dates(when_text)
+    # The date and time are in the first ``col-md`` or ``col-md-<n>`` column
+    # whose text holds a date; the site has changed that column's width
+    # class before, so neither its position nor its width is relied on. The
+    # time is read only from that column, so that digits in a venue or field
+    # name are never taken for a kick-off. A game not yet scheduled has no
+    # dated column at all.
+    when_text = ""
+    dates: tuple[date, ...] = ()
+    for when in node.find_all("div", class_=DATE_COLUMN_RE):
+        text = _text(when)
+        dates = _parse_dates(text)
+        if dates:
+            when_text = text
+            break
     return Fixture(
         game_id=game_id,
         date=dates[0] if dates else None,

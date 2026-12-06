@@ -40,6 +40,12 @@ Other pages exist but are not used: `/<slug>/games/<competition>` and `/<slug>/g
 Each `div.card.card-hover` on a round page holds, in order: the date ("Fri 20 Mar 2026") and time ("20:00"), a link to the venue (`/venues/<competition>/<venue>`) with the field name in the following `div` (empty when the venue has no fields), the home team link (`/games/team/<competition>/<team>`), the score as `<b>6 - 1</b>` or the word `vs` when there is none, the away team link, an optional badge beside a team -- `FF` "forced forfeit" or `FL` "forced loss", with a note such as "Team Forfeit (Notified)" -- the umpires, and a *Details* link to `/game/<id>`, which is the fixture's identifier.
 A forfeit may be shown with the score the organisation entered (`5 - 0`) or with no score at all.
 
+The date and time are read from the first column of the card whose class is `col-md` or `col-md-<n>` and whose text holds a date.
+The site has changed that column's class before: it was `col-md` until November 2026, when it became `col-md-7` and only the venue column kept `col-md`.
+So neither the column's position nor its width is relied on.
+The time is read only from the dated column, so that digits in a venue or field name are never taken for a kick-off time.
+A card with no dated column is a game not yet scheduled, and has no date or time.
+
 ### Identifiers and hierarchy
 
 revolutioniseSPORT uses integer identifiers:
@@ -75,6 +81,10 @@ A bye has no page or id of its own; it is identified by grade, round and team.
   It is inferred from the ladder totals (see below); until a few results are in, the division is created with the default formula and the synchronisation says so.
 * The index only lists competitions the organisation is currently showing; a competition without draws yet ("Summer Comp 2026") appears on the ladders index but not the draws index, and a season linked to it fails to synchronise (nothing is written) until its draws are published.
 * The HTML structure (Bootstrap class names) is the fragile part of the integration; the parsers look for links by URL shape rather than by class wherever they can.
+* A round page whose heading has a date, which lists fixtures, and from which not one fixture date can be read, is an error (`UpstreamResponseError`, naming the page's URL).
+  That is a page the parser no longer understands, and importing it would clear the date and time of every match in the round, played ones included.
+  The synchronisation stops and writes nothing, so a change to the site's layout shows up as a failed synchronisation rather than as lost kick-off times.
+  A round with only some undated fixtures (a postponed game) and a round whose heading has no date yet (a final not yet scheduled) are imported as they are.
 
 ## Mapping onto Vitriolic
 
@@ -107,9 +117,12 @@ Pages are not cached between synchronisations.
 ## Test data
 
 `tournamentcontrol/competition/tests/fixtures/revolutionise-2026-10-05.zip` holds the Central Coast Hockey Association's 2026 Mens competition (25527: three grades, 23 rounds each including finals, 170 fixtures with byes and a forfeit) as captured from the pages above on 5 October 2026, reduced to the page content the scraper reads, plus the draws and ladders indexes and single pages showing a forfeit without a score, a grade without a ladder, a competition without draws and fixtures yet to be played, and pages from Water Polo Australia (12-hour times, a ladder with bonus points, a venue without map coordinates) and QUT Netball (finalists to be determined).
-The archive's `capture.txt` maps each file to the URL it was served from.
-The unit tests (`tests/test_revolutionise.py`) read the pages straight from the archive through the real client and reconciler with the HTTP layer replaced by `tournamentcontrol.competition.tests.upstream.ccha_session`, which also accepts `renames={...}` to play back an upstream rename.
+`revolutionise-2026-11-30.zip` holds the same organisation's Indoor 2026 competition (27681: three grades, 10 rounds each, 100 fixtures and 10 byes) as captured on 30 November 2026 in the same way, after the site moved each fixture's date into a `col-md-7` column.
+The Mens competition was no longer published by then.
+Both archives are kept, so that both layouts stay tested.
+Each archive's `capture.txt` maps each file to the URL it was served from.
+The unit tests (`tests/test_revolutionise.py`) read the pages straight from the archive through the real client and reconciler with the HTTP layer replaced by `tournamentcontrol.competition.tests.upstream.ccha_session`, which also accepts `renames={...}` to play back an upstream rename, and `capture=` to serve another archive.
 
-The capture is one dated file so that it is replaced as a whole when the pages are captured again, rather than drifting page by page; a new capture is a new archive name, and `REVOLUTIONISE_CAPTURE` in `tournamentcontrol/competition/tests/upstream.py` follows it.
+The capture is one dated file so that it is replaced as a whole when the pages are captured again, rather than drifting page by page; a new capture is a new archive name, with its own constant beside `REVOLUTIONISE_CAPTURE` in `tournamentcontrol/competition/tests/upstream.py`.
 The archive is stored with [Git LFS](https://git-lfs.com/) (see `.gitattributes`): run `git lfs install` once, and `git lfs pull` in a checkout made without it, otherwise `ccha_session()` finds the pointer file and says so.
 The CI workflows check out with `lfs: true`.

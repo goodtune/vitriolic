@@ -2,10 +2,11 @@ from rest_framework import serializers
 from rest_framework_nested.serializers import NestedHyperlinkedModelSerializer
 
 from tournamentcontrol.competition import models
+from tournamentcontrol.competition.query import division_visible_q
 
 from .club import ClubSerializer
 from .season import PlaceSerializer
-from .viewsets import SlugViewSet
+from .viewsets import VisibleViewSet
 
 
 class ListTeamSerializer(serializers.ModelSerializer):
@@ -13,7 +14,8 @@ class ListTeamSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = models.Team
-        fields = ("id", "title", "slug", "club")
+        fields = ("id", "title", "slug", "abbreviation", "club")
+        read_only_fields = ("abbreviation",)
 
 
 class LadderSummarySerializer(serializers.ModelSerializer):
@@ -142,13 +144,14 @@ class DivisionSerializer(ListDivisionSerializer):
         fields = ("title", "slug", "url", "teams", "stages")
 
 
-class DivisionViewSet(SlugViewSet):
+class DivisionViewSet(VisibleViewSet):
     serializer_class = DivisionSerializer
     list_serializer_class = ListDivisionSerializer
 
     def get_queryset(self):
         return (
             models.Division.objects.filter(
+                division_visible_q(self.request.user),
                 season__slug=self.kwargs["season_slug"],
                 season__competition__slug=self.kwargs["competition_slug"],
             )

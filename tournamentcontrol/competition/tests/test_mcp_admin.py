@@ -972,6 +972,70 @@ def _scoreboard_keys(record):
     }
 
 
+class TeamAbbreviationTests(AdminFixtureMixin, TestCase):
+    """A team's own scoreboard abbreviation, through the admin tools."""
+
+    def stored(self, team_id):
+        return Team.objects.values_list("abbreviation", flat=True).get(pk=team_id)
+
+    def test_create_team_stores_it(self):
+        res = self.admin().create_team(
+            self.womens.pk, title="The Rebounders", abbreviation="reb"
+        )
+        self.assertEqual(
+            (res["team"]["abbreviation"], self.stored(res["team"]["id"])),
+            ("REB", "REB"),
+        )
+
+    def test_create_teams_stores_it(self):
+        res = self.admin().create_teams(
+            [
+                {
+                    "division_id": self.womens.pk,
+                    "title": "The Weapons",
+                    "abbreviation": "WPN",
+                },
+                {"division_id": self.womens.pk, "title": "The Reapers"},
+            ]
+        )
+        self.assertEqual(
+            [self.stored(team["id"]) for team in res["teams"]], ["WPN", ""]
+        )
+
+    def test_update_team_sets_keeps_and_clears_it(self):
+        admin = self.admin()
+        res = admin.update_team(self.aus_men.pk, abbreviation="AUM")
+        self.assertEqual(res["team"]["abbreviation"], "AUM")
+        res = admin.update_team(self.aus_men.pk, short_title="Aus")
+        self.assertEqual(
+            (res["team"]["abbreviation"], self.stored(self.aus_men.pk)),
+            ("AUM", "AUM"),
+        )
+        res = admin.update_team(self.aus_men.pk, abbreviation="")
+        self.assertEqual(
+            (res["team"]["abbreviation"], self.stored(self.aus_men.pk)),
+            (None, ""),
+        )
+
+    def test_get_team_and_list_teams_return_it(self):
+        self.aus_men.abbreviation = "AUM"
+        self.aus_men.save()
+        admin = self.admin()
+        self.assertEqual(admin.get_team(self.aus_men.pk)["team"]["abbreviation"], "AUM")
+        self.assertEqual(
+            {
+                entry["team"]["title"]: entry["team"]["abbreviation"]
+                for entry in admin.list_teams(division_id=self.mens.pk)["teams"]
+            },
+            {
+                "Australia": "AUM",
+                "New Zealand": None,
+                "England": None,
+                "France": None,
+            },
+        )
+
+
 @freeze_time(NOW)
 class ScoreboardTests(AdminFixtureMixin, TestCase):
     """The scoreboard fields of the admin forms, set and read through MCP (#681)."""
