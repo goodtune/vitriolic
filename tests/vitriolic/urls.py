@@ -38,6 +38,7 @@ urlpatterns = [
         ),
     ),
     path("api/", include("touchtechnology.common.rest.urls")),
+    path("", include("touchtechnology.common.urls")),
     path("sitemap.xml", sitemap, {"sitemaps": {"nodes": NodeSitemap}}, name="sitemap"),
 ]
 
