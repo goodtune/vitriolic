@@ -1360,6 +1360,7 @@ class CompOpsSite(Application):
             "board_url": reverse("compops:scoreboard-board", kwargs=names),
             "events_url": reverse("compops:scoreboard-events", kwargs=names),
             "scorer_url": reverse("compops:scorer", kwargs=names),
+            "background": scoreboard.background(),
         }
 
     def scorer_context(self, request, season, ground):

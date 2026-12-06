@@ -10,11 +10,12 @@ _logo.html (one team's logo), _sponsors.html (below the clock) and
 _style.html (colours and fonts). Leave this template as it is: the live
 updates find the score, the clock and the dots by the ids in the board
 partial, and the clock is counted by scoreboard.js from the data attributes
-of #sb-clock.
+of #sb-clock. The background of COMPOPS_SCOREBOARD_BACKGROUND, if set, is on
+the body, outside the board, so a live update never starts it again.
 {% endcomment %}
 {% block title %}Scoreboard · {{ ground.title }}{% endblock %}
 {% block extracss %}<link rel="stylesheet" href="{% static 'tournamentcontrol/competition/compops/scoreboard.css' %}">{% include "tournamentcontrol/competition/compops/scoreboard/_style.html" %}{% endblock %}
-{% block body_attrs %}class="scoreboard {{ variant }}" data-signals__ifmissing="{board: '{{ variant }}'}" data-indicator="connected" data-init="@get('{{ events_url }}', {retryMaxCount: 1000})"{% endblock %}
+{% block body_attrs %}class="scoreboard {{ variant }}" data-signals__ifmissing="{board: '{{ variant }}'}" data-indicator="connected" data-init="@get('{{ events_url }}', {retryMaxCount: 1000})"{% if background %} style="background:{{ background.colour }} url('{{ background.url }}') center / cover no-repeat"{% endif %}{% endblock %}
 {% block body %}{% timezone tzinfo %}
 <header class="sb-brand">{% include "tournamentcontrol/competition/compops/scoreboard/_brand.html" %}</header>
 {% partialdef board inline %}

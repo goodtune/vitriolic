@@ -1414,7 +1414,10 @@ class BackgroundTests(ScoreboardFixture):
     def test_unset_gives_admin_templates_no_background(self):
         self.write()
         for name in ("compops:scoreboard", "compops:scoreboard-overlay"):
-            with self.subTest(name):
+            with (
+                self.subTest(name),
+                self.assertNoLogs("tournamentcontrol.competition.compops.scoreboard"),
+            ):
                 self.get(name, **self.kw)
                 self.assertResponseContains("[no background]")
 
