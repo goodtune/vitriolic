@@ -243,11 +243,14 @@ give any of them, and `period_name`, for itself (`create_stage`,
 `update_stage`, `create_match`, `update_match`); left empty, each is the
 parent's, and the `clear_*` arguments empty one again. `scoreboard_template`
 on a competition, season, division or stage draws its boards in place of the
-usual one, and a venue's `scoreboard_auto_start` starts each clock at the
-scheduled time. `get_season` and `get_match` report them. A template is a
-whole page, so a tool that lists many records (`list_competitions`, the
-divisions and stages of `get_season`, `create_divisions` and `create_stages`)
-gives `has_scoreboard_template` instead; the text comes back for one record:
+usual one, `overlay_template` is a whole 1920x1080 frame laid over a
+ground's live stream in place of the usual one (the nearest one set wins,
+stage first, as for `scoreboard_template`), and a venue's
+`scoreboard_auto_start` starts each clock at the scheduled time. `get_season`
+and `get_match` report them. A template is a whole page, so a tool that lists
+many records (`list_competitions`, the divisions and stages of `get_season`,
+`create_divisions` and `create_stages`) gives `has_scoreboard_template` and
+`has_overlay_template` instead; the text comes back for one record:
 read it with `get_competition`, `get_season`, `get_division` or `get_stage`,
 and from the tools that create or update it.
 
@@ -360,6 +363,7 @@ class DivisionSpec(BulkSpec):
     half_time_minutes: int | None = None
     period_name: str | None = None
     scoreboard_template: str | None = None
+    overlay_template: str | None = None
     color: str | None = None
     # "copy" would shadow ``BaseModel.copy``.
     copy_: str | None = Field(None, alias="copy")
@@ -412,6 +416,7 @@ class StageSpec(BulkSpec):
     half_time_minutes: int | None = None
     period_name: str | None = None
     scoreboard_template: str | None = None
+    overlay_template: str | None = None
     color: str | None = None
     slug: str | None = None
 
@@ -644,20 +649,24 @@ def _timing(owner):
     }
 
 
-def _scoreboard_template(owner, text=True):
+#: The templates a competition, season, division or stage may have.
+TEMPLATE_FIELDS = ("scoreboard_template", "overlay_template")
+
+
+def _templates(owner, text=True):
     """
-    The scoreboard template of a competition, season, division or stage. A
-    template is a whole page, so a record in a list (``text=False``) only
-    says whether it has one.
+    The scoreboard and overlay templates of a competition, season, division
+    or stage. A template is a whole page, so a record in a list
+    (``text=False``) only says whether it has each one.
     """
     if text:
-        return {"scoreboard_template": owner.scoreboard_template or None}
-    return {"has_scoreboard_template": bool(owner.scoreboard_template)}
+        return {name: getattr(owner, name) or None for name in TEMPLATE_FIELDS}
+    return {f"has_{name}": bool(getattr(owner, name)) for name in TEMPLATE_FIELDS}
 
 
 def _scoreboard(owner, text=True):
-    """The scoreboard timing and template of a division or stage."""
-    return {**_timing(owner), **_scoreboard_template(owner, text)}
+    """The scoreboard timing and templates of a division or stage."""
+    return {**_timing(owner), **_templates(owner, text)}
 
 
 def _match_timing(match):
@@ -726,14 +735,14 @@ def _season_summary(season, text=True):
             season.live_stream_client_id and season.live_stream_client_secret
         ),
         "youtube_authorised": bool(season.live_stream_refresh_token),
-        **_scoreboard_template(season, text),
+        **_templates(season, text),
     }
 
 
 def _competition_summary(competition, seasons=True, text=True):
     """
     A competition and its seasons. A season here is one of a list, so it only
-    says whether it has a scoreboard template.
+    says whether it has a scoreboard template and an overlay template.
     """
     res = {
         "id": competition.pk,
@@ -741,7 +750,7 @@ def _competition_summary(competition, seasons=True, text=True):
         "short_title": competition.short_title or None,
         "slug": competition.slug,
         "enabled": competition.enabled,
-        **_scoreboard_template(competition, text),
+        **_templates(competition, text),
         "clubs": [_ref(club) for club in competition.clubs.all()],
     }
     if seasons:
@@ -799,7 +808,7 @@ def _division_summary(division, text=True):
         "games_per_day": division.games_per_day,
         **_scoreboard(division, text),
         "stages": [
-            {**_ref(stage), **_scoreboard_template(stage, text=False)}
+            {**_ref(stage), **_templates(stage, text=False)}
             for stage in division.stages.order_by("order")
         ],
         "team_count": division.teams.count(),
@@ -1363,7 +1372,8 @@ class AdminToolset(CompetitionToolset):
         disabled and completed ones) and whether live streaming and YouTube
         credentials are configured for each season. Each competition and
         season says only whether it has a scoreboard template
-        (``has_scoreboard_template``); the text is a whole page, so it is
+        (``has_scoreboard_template``) and an overlay template
+        (``has_overlay_template``); the text is a whole page, so it is
         returned only for one record: read it with ``get_competition`` or
         ``get_season``.
         """
@@ -1378,10 +1388,10 @@ class AdminToolset(CompetitionToolset):
     def get_competition(self, competition_id: int) -> dict[str, Any]:
         """
         One competition, enabled or not, in full, as ``update_competition``
-        returns it: its ``scoreboard_template`` and clubs, and its seasons,
-        each saying only whether it has a template
-        (``has_scoreboard_template``). Requires change permission on the
-        competition, as ``update_competition`` does.
+        returns it: its ``scoreboard_template``, ``overlay_template`` and
+        clubs, and its seasons, each saying only whether it has a template
+        (``has_scoreboard_template``, ``has_overlay_template``). Requires
+        change permission on the competition, as ``update_competition`` does.
         """
         competition = self._competition(competition_id)
         self._require("change", Competition, competition)
@@ -1397,6 +1407,7 @@ class AdminToolset(CompetitionToolset):
         club_ids: list[int] | None = None,
         upstream_url: str | None = None,
         scoreboard_template: str | None = None,
+        overlay_template: str | None = None,
         slug: str | None = None,
     ) -> dict[str, Any]:
         """
@@ -1409,6 +1420,9 @@ class AdminToolset(CompetitionToolset):
         draws the competition's scoreboards in place of the usual one; it
         must mark the part the live updates replace with ``{% board %}`` and
         ``{% endboard %}``, and is tried out before it is saved.
+        ``overlay_template`` is a whole 1920x1080 frame, a Django template
+        written the same way, laid over the live stream of a ground in place
+        of the usual one.
         """
         self._require("add", Competition)
         competition = next_related_factory(Competition)
@@ -1423,6 +1437,7 @@ class AdminToolset(CompetitionToolset):
                 "clubs": club_ids,
                 "upstream_url": upstream_url,
                 "scoreboard_template": scoreboard_template,
+                "overlay_template": overlay_template,
                 "slug": slug,
             },
             user=self._user(),
@@ -1440,13 +1455,15 @@ class AdminToolset(CompetitionToolset):
         club_ids: list[int] | None = None,
         upstream_url: str | None = None,
         scoreboard_template: str | None = None,
+        overlay_template: str | None = None,
         slug: str | None = None,
         slug_locked: bool | None = None,
     ) -> dict[str, Any]:
         """
         Change a competition. Only the arguments given are changed; ``club_ids``
-        replaces the full list of clubs. ``scoreboard_template`` is that of
-        ``create_competition``; an empty one goes back to the usual board.
+        replaces the full list of clubs. ``scoreboard_template`` and
+        ``overlay_template`` are those of ``create_competition``; an empty
+        one goes back to the usual board or overlay.
         """
         competition = self._competition(competition_id)
         self._require("change", Competition, competition)
@@ -1461,6 +1478,7 @@ class AdminToolset(CompetitionToolset):
                 "clubs": club_ids,
                 "upstream_url": upstream_url,
                 "scoreboard_template": scoreboard_template,
+                "overlay_template": overlay_template,
                 "slug": slug,
                 "slug_locked": slug_locked,
             },
@@ -1872,18 +1890,18 @@ class AdminToolset(CompetitionToolset):
         filter ``list_matches``, ``count_matches`` and ``get_ladder``.
 
         The scoreboard settings are included: the season's
-        ``scoreboard_template``, each division's and stage's timing (on a
-        stage ``null`` is the division's) and ``has_scoreboard_template``,
-        whether it has a template of its own (read the text with
-        ``get_division`` or ``get_stage``), and each venue's
-        ``scoreboard_auto_start``.
+        ``scoreboard_template`` and ``overlay_template``, each division's
+        and stage's timing (on a stage ``null`` is the division's) and
+        ``has_scoreboard_template`` and ``has_overlay_template``, whether it
+        has a template of its own (read the text with ``get_division`` or
+        ``get_stage``), and each venue's ``scoreboard_auto_start``.
         """
         self._staff()
         res = super().get_season(season_id)
         if "error" in res:
             return res
         season = self._season(season_id)
-        res["scoreboard_template"] = season.scoreboard_template or None
+        res.update(_templates(season))
         divisions = season.divisions.prefetch_related("stages").in_bulk()
         for division in res["divisions"]:
             owner = divisions[division["id"]]
@@ -1913,6 +1931,7 @@ class AdminToolset(CompetitionToolset):
         copy: str | None = None,
         upstream_url: str | None = None,
         scoreboard_template: str | None = None,
+        overlay_template: str | None = None,
         slug: str | None = None,
     ) -> dict[str, Any]:
         """
@@ -1923,8 +1942,9 @@ class AdminToolset(CompetitionToolset):
         consecutive days. ``start_date`` prevents matches being scheduled
         earlier. Live streaming also needs YouTube credentials
         (``update_season``) and authorisation from the admin site.
-        ``scoreboard_template`` draws the season's scoreboards, in place of
-        the competition's (see ``create_competition``).
+        ``scoreboard_template`` draws the season's scoreboards, and
+        ``overlay_template`` its live stream overlays, in place of the
+        competition's (see ``create_competition``).
         """
         competition = self._competition(competition_id)
         self._require("add", Season)
@@ -1946,6 +1966,7 @@ class AdminToolset(CompetitionToolset):
                 "copy": copy,
                 "upstream_url": upstream_url,
                 "scoreboard_template": scoreboard_template,
+                "overlay_template": overlay_template,
                 "slug": slug,
             },
             user=self._user(),
@@ -1974,6 +1995,7 @@ class AdminToolset(CompetitionToolset):
         copy: str | None = None,
         upstream_url: str | None = None,
         scoreboard_template: str | None = None,
+        overlay_template: str | None = None,
         slug: str | None = None,
         slug_locked: bool | None = None,
     ) -> dict[str, Any]:
@@ -1982,8 +2004,8 @@ class AdminToolset(CompetitionToolset):
         season ``complete`` stops it appearing as needing results. The
         YouTube project, client id and client secret enable live stream
         management once the season has been authorised with YouTube from
-        the admin site. An empty ``scoreboard_template`` goes back to the
-        competition's.
+        the admin site. An empty ``scoreboard_template`` or
+        ``overlay_template`` goes back to the competition's.
         """
         season = self._season(season_id)
         self._require("change", Season, season)
@@ -2008,6 +2030,7 @@ class AdminToolset(CompetitionToolset):
                 "copy": copy,
                 "upstream_url": upstream_url,
                 "scoreboard_template": scoreboard_template,
+                "overlay_template": overlay_template,
                 "slug": slug,
                 "slug_locked": slug_locked,
             },
@@ -2336,6 +2359,7 @@ class AdminToolset(CompetitionToolset):
         half_time_minutes: int | None = None,
         period_name: str | None = None,
         scoreboard_template: str | None = None,
+        overlay_template: str | None = None,
         color: str | None = None,
         copy: str | None = None,
         slug: str | None = None,
@@ -2356,8 +2380,8 @@ class AdminToolset(CompetitionToolset):
         Without ``period_minutes`` the board shows the score and no clock.
         ``period_name`` is what a period is called ("Chukka"); empty, it is
         named from the number of periods. ``scoreboard_template`` draws the
-        division's boards in place of the season's (see
-        ``create_competition``).
+        division's boards, and ``overlay_template`` its live stream
+        overlays, in place of the season's (see ``create_competition``).
         """
         division = self._create_division(
             season_id,
@@ -2376,6 +2400,7 @@ class AdminToolset(CompetitionToolset):
             half_time_minutes=half_time_minutes,
             period_name=period_name,
             scoreboard_template=scoreboard_template,
+            overlay_template=overlay_template,
             color=color,
             copy=copy,
             slug=slug,
@@ -2395,7 +2420,8 @@ class AdminToolset(CompetitionToolset):
 
         ``verbose=false`` returns each division's id, title and slug;
         ``verbose=true`` the full record, as ``create_division`` does, but
-        with ``has_scoreboard_template`` in place of the template's text.
+        with ``has_scoreboard_template`` and ``has_overlay_template`` in
+        place of the templates' text.
 
         Example: ``divisions=[{"season_id": 4, "title": "Men's Open",
         "points_formula": "3*win + 2*draw + 1*loss", "forfeit_for_score": 5,
@@ -2442,6 +2468,7 @@ class AdminToolset(CompetitionToolset):
         half_time_minutes: int | None = None,
         period_name: str | None = None,
         scoreboard_template: str | None = None,
+        overlay_template: str | None = None,
         clear_period_minutes: bool = False,
         clear_half_time_minutes: bool = False,
         color: str | None = None,
@@ -2456,8 +2483,8 @@ class AdminToolset(CompetitionToolset):
         The scoreboard arguments are those of ``create_division``.
         ``clear_period_minutes`` takes the clock off its boards and
         ``clear_half_time_minutes`` makes half time as long as the other
-        breaks; ``period_name=""`` and ``scoreboard_template=""`` go back to
-        the usual name and board.
+        breaks; ``period_name=""``, ``scoreboard_template=""`` and
+        ``overlay_template=""`` go back to the usual name, board and overlay.
         """
         division = self._division(division_id)
         self._require("change", Division, division)
@@ -2484,6 +2511,7 @@ class AdminToolset(CompetitionToolset):
                 ),
                 "period_name": period_name,
                 "scoreboard_template": scoreboard_template,
+                "overlay_template": overlay_template,
                 "color": color,
                 "copy": copy,
                 "slug": slug,
@@ -2496,10 +2524,11 @@ class AdminToolset(CompetitionToolset):
     def get_division(self, division_id: int) -> dict[str, Any]:
         """
         One division, draft or not, in full, as ``update_division`` returns
-        it: its ladder settings, scoreboard timing and
-        ``scoreboard_template``, and its stages, each saying only whether it
-        has a template (``has_scoreboard_template``). Requires change
-        permission on the division, as ``update_division`` does.
+        it: its ladder settings, scoreboard timing, ``scoreboard_template``
+        and ``overlay_template``, and its stages, each saying only whether it
+        has a template (``has_scoreboard_template``,
+        ``has_overlay_template``). Requires change permission on the
+        division, as ``update_division`` does.
         """
         division = self._division(division_id)
         self._require("change", Division, division)
@@ -3099,6 +3128,7 @@ class AdminToolset(CompetitionToolset):
         half_time_minutes: int | None = None,
         period_name: str | None = None,
         scoreboard_template: str | None = None,
+        overlay_template: str | None = None,
         color: str | None = None,
         slug: str | None = None,
     ) -> dict[str, Any]:
@@ -3111,7 +3141,8 @@ class AdminToolset(CompetitionToolset):
         The scoreboard arguments are those of ``create_division``, for the
         stage's matches; each one left out is the division's (rugby sevens
         finals: ``period_minutes=10``, the rest from the division).
-        ``scoreboard_template`` draws the stage's boards in place of the
+        ``scoreboard_template`` draws the stage's boards, and
+        ``overlay_template`` its live stream overlays, in place of the
         division's.
         """
         stage = self._create_stage(
@@ -3129,6 +3160,7 @@ class AdminToolset(CompetitionToolset):
             half_time_minutes=half_time_minutes,
             period_name=period_name,
             scoreboard_template=scoreboard_template,
+            overlay_template=overlay_template,
             color=color,
             slug=slug,
         )
@@ -3148,7 +3180,8 @@ class AdminToolset(CompetitionToolset):
 
         ``verbose=false`` returns each stage's id, title and slug;
         ``verbose=true`` the full record, as ``create_stage`` does, but with
-        ``has_scoreboard_template`` in place of the template's text.
+        ``has_scoreboard_template`` and ``has_overlay_template`` in place of
+        the templates' text.
 
         Example: ``stages=[{"division_id": 7, "title": "Pool Stage"},
         {"division_id": 7, "title": "Finals", "keep_ladder": false},
@@ -3192,6 +3225,7 @@ class AdminToolset(CompetitionToolset):
         half_time_minutes: int | None = None,
         period_name: str | None = None,
         scoreboard_template: str | None = None,
+        overlay_template: str | None = None,
         clear_periods: bool = False,
         clear_period_minutes: bool = False,
         clear_break_minutes: bool = False,
@@ -3206,8 +3240,8 @@ class AdminToolset(CompetitionToolset):
         The scoreboard arguments are those of ``create_stage``. To go back
         to the division's value, ``clear_periods``, ``clear_period_minutes``,
         ``clear_break_minutes`` and ``clear_half_time_minutes`` empty a
-        number, and ``period_name=""`` and ``scoreboard_template=""`` the
-        text.
+        number, and ``period_name=""``, ``scoreboard_template=""`` and
+        ``overlay_template=""`` the text.
         """
         stage = self._stage(stage_id)
         self._require("change", Stage, stage)
@@ -3234,6 +3268,7 @@ class AdminToolset(CompetitionToolset):
                 ),
                 "period_name": period_name,
                 "scoreboard_template": scoreboard_template,
+                "overlay_template": overlay_template,
                 "color": color,
                 "slug": slug,
                 "slug_locked": slug_locked,
@@ -3245,9 +3280,9 @@ class AdminToolset(CompetitionToolset):
     def get_stage(self, stage_id: int) -> dict[str, Any]:
         """
         One stage in full, as ``update_stage`` returns it: its ladder
-        settings, scoreboard timing and ``scoreboard_template`` (``null`` is
-        the division's), and its pools. Requires change permission on the
-        stage, as ``update_stage`` does.
+        settings, scoreboard timing, ``scoreboard_template`` and
+        ``overlay_template`` (``null`` is the division's), and its pools.
+        Requires change permission on the stage, as ``update_stage`` does.
         """
         stage = self._stage(stage_id)
         self._require("change", Stage, stage)

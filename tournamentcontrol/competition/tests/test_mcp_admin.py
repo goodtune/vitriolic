@@ -1343,6 +1343,230 @@ class ScoreboardTests(AdminFixtureMixin, TestCase):
         )
 
 
+OVERLAY_TEMPLATE = (
+    '<html><body><div class="frame">{% board %}{{ home.score }}-{{ away.score }}'
+    "{% endboard %}</div></body></html>"
+)
+NO_OVERLAY_BOARD = (
+    "Validation failed: overlay_template: Put {% board %} and {% endboard %} "
+    "around the part that changes while a match is played: the live updates "
+    "replace what is between them."
+)
+
+
+def _overlay_keys(record):
+    """The overlay template entries of an MCP record, text or boolean."""
+    return {
+        name: record[name]
+        for name in ("overlay_template", "has_overlay_template")
+        if name in record
+    }
+
+
+@freeze_time(NOW)
+class OverlayTemplateTests(AdminFixtureMixin, TestCase):
+    """
+    The overlay template of a competition, season, division or stage, set and
+    read through MCP like its scoreboard template.
+    """
+
+    def test_competition(self):
+        admin = self.admin()
+        competition = admin.create_competition(
+            title="Nationals 2027", overlay_template=OVERLAY_TEMPLATE
+        )["competition"]
+        self.assertEqual(
+            _overlay_keys(competition), {"overlay_template": OVERLAY_TEMPLATE}
+        )
+        res = admin.update_competition(competition["id"], overlay_template="")
+        self.assertEqual(_overlay_keys(res["competition"]), {"overlay_template": None})
+        self.season.overlay_template = OVERLAY_TEMPLATE
+        self.season.save()
+        res = admin.update_competition(
+            self.competition.pk, overlay_template=OVERLAY_TEMPLATE
+        )
+        self.assertEqual(
+            (
+                _overlay_keys(res["competition"]),
+                [_overlay_keys(s) for s in res["competition"]["seasons"]],
+            ),
+            (
+                {"overlay_template": OVERLAY_TEMPLATE},
+                [{"has_overlay_template": True}],
+            ),
+        )
+        self.assertToolError(
+            NO_OVERLAY_BOARD,
+            admin.update_competition,
+            competition["id"],
+            overlay_template="<html></html>",
+        )
+
+    def test_list_competitions_says_only_whether_a_template_is_set(self):
+        self.competition.overlay_template = OVERLAY_TEMPLATE
+        self.competition.save()
+        competitions = {
+            c["id"]: c for c in self.admin().list_competitions()["competitions"]
+        }
+        nationals = competitions[self.competition.pk]
+        self.assertEqual(
+            (
+                _overlay_keys(nationals),
+                [_overlay_keys(s) for s in nationals["seasons"]],
+            ),
+            (
+                {"has_overlay_template": True},
+                [{"has_overlay_template": False}],
+            ),
+        )
+
+    def test_season(self):
+        admin = self.admin()
+        season = admin.create_season(
+            self.competition.pk, title="2027", overlay_template=OVERLAY_TEMPLATE
+        )["season"]
+        self.assertEqual(_overlay_keys(season), {"overlay_template": OVERLAY_TEMPLATE})
+        res = admin.update_season(season["id"], overlay_template="")
+        self.assertEqual(_overlay_keys(res["season"]), {"overlay_template": None})
+        self.assertToolError(
+            NO_OVERLAY_BOARD,
+            admin.create_season,
+            self.competition.pk,
+            title="2028",
+            overlay_template="{{ home.score }}",
+        )
+
+    def test_division(self):
+        admin = self.admin()
+        division = admin.create_division(
+            self.season.pk,
+            title="Netball",
+            **LADDER,
+            overlay_template=OVERLAY_TEMPLATE,
+        )["division"]
+        self.assertEqual(
+            _overlay_keys(division), {"overlay_template": OVERLAY_TEMPLATE}
+        )
+        res = admin.update_division(division["id"], overlay_template="")
+        self.assertEqual(_overlay_keys(res["division"]), {"overlay_template": None})
+        self.assertToolError(
+            NO_OVERLAY_BOARD,
+            admin.update_division,
+            division["id"],
+            overlay_template="{{ home.score }}",
+        )
+
+    def test_create_divisions(self):
+        res = self.admin().create_divisions(
+            [
+                {"season_id": self.season.pk, "title": "Sevens", **LADDER},
+                {
+                    "season_id": self.season.pk,
+                    "title": "Polo",
+                    **LADDER,
+                    "overlay_template": OVERLAY_TEMPLATE,
+                },
+            ],
+            verbose=True,
+        )
+        self.assertEqual(
+            [(d["title"], _overlay_keys(d)) for d in res["divisions"]],
+            [
+                ("Sevens", {"has_overlay_template": False}),
+                ("Polo", {"has_overlay_template": True}),
+            ],
+        )
+
+    def test_stage(self):
+        admin = self.admin()
+        stage = admin.create_stage(
+            self.mens.pk, title="Grand Final", overlay_template=OVERLAY_TEMPLATE
+        )["stage"]
+        self.assertEqual(_overlay_keys(stage), {"overlay_template": OVERLAY_TEMPLATE})
+        res = admin.update_stage(stage["id"], overlay_template="")
+        self.assertEqual(_overlay_keys(res["stage"]), {"overlay_template": None})
+        self.assertToolError(
+            NO_OVERLAY_BOARD,
+            admin.update_stage,
+            stage["id"],
+            overlay_template="{{ home.score }}",
+        )
+
+    def test_create_stages(self):
+        res = self.admin().create_stages(
+            [
+                {"division_id": self.womens.pk, "title": "Finals"},
+                {
+                    "division_id": self.womens.pk,
+                    "title": "Grand Final",
+                    "overlay_template": OVERLAY_TEMPLATE,
+                },
+            ],
+            verbose=True,
+        )
+        self.assertEqual(
+            [(s["title"], _overlay_keys(s)) for s in res["stages"]],
+            [
+                ("Finals", {"has_overlay_template": False}),
+                ("Grand Final", {"has_overlay_template": True}),
+            ],
+        )
+
+    def test_get_season(self):
+        self.season.overlay_template = OVERLAY_TEMPLATE
+        self.season.save()
+        self.mens_finals.overlay_template = OVERLAY_TEMPLATE
+        self.mens_finals.save()
+        res = self.admin().get_season(self.season.pk)
+        mens = res["divisions"][0]
+        self.assertEqual(
+            (
+                _overlay_keys(res),
+                _overlay_keys(mens),
+                [(s["title"], _overlay_keys(s)) for s in mens["stages"]],
+            ),
+            (
+                {"overlay_template": OVERLAY_TEMPLATE},
+                {"has_overlay_template": False},
+                [
+                    ("Pool Stage", {"has_overlay_template": False}),
+                    ("Finals", {"has_overlay_template": True}),
+                ],
+            ),
+        )
+
+    def test_get_one(self):
+        self.competition.overlay_template = OVERLAY_TEMPLATE
+        self.competition.save()
+        self.mens.overlay_template = OVERLAY_TEMPLATE
+        self.mens.save()
+        self.mens_finals.overlay_template = OVERLAY_TEMPLATE
+        self.mens_finals.save()
+        admin = self.admin()
+        competition = admin.get_competition(self.competition.pk)["competition"]
+        division = admin.get_division(self.mens.pk)["division"]
+        stage = admin.get_stage(self.mens_finals.pk)["stage"]
+        self.assertEqual(
+            (
+                _overlay_keys(competition),
+                [(s["title"], _overlay_keys(s)) for s in competition["seasons"]],
+                _overlay_keys(division),
+                [(s["title"], _overlay_keys(s)) for s in division["stages"]],
+                _overlay_keys(stage),
+            ),
+            (
+                {"overlay_template": OVERLAY_TEMPLATE},
+                [("2026", {"has_overlay_template": False})],
+                {"overlay_template": OVERLAY_TEMPLATE},
+                [
+                    ("Pool Stage", {"has_overlay_template": False}),
+                    ("Finals", {"has_overlay_template": True}),
+                ],
+                {"overlay_template": OVERLAY_TEMPLATE},
+            ),
+        )
+
+
 @freeze_time(NOW)
 class ReadOneTests(AdminFixtureMixin, TestCase):
     """

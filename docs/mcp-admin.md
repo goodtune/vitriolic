@@ -138,7 +138,7 @@ Every tool that changes data returns `saved: true` with the record as saved; a t
 | Tool | Does |
 | --- | --- |
 | `list_competitions()` | Every competition, enabled or not, with its seasons. |
-| `get_competition(competition_id)`, `get_division(division_id)`, `get_stage(stage_id)` | One record in full, as its `update_*` tool returns it, including the text of its scoreboard template; each needs the change permission that its `update_*` tool needs. |
+| `get_competition(competition_id)`, `get_division(division_id)`, `get_stage(stage_id)` | One record in full, as its `update_*` tool returns it, including the text of its scoreboard and overlay templates; each needs the change permission that its `update_*` tool needs. |
 | `create_competition`, `update_competition(competition_id, …)`, `delete_competition(competition_id)` | Title, short title, enabled, notes, clubs, upstream URL (the organisation's page on MySideline or revolutioniseSPORT; `CompetitionForm`). |
 | `create_season(competition_id, title, …)`, `update_season(season_id, …)`, `delete_season(season_id)` | Time zone, start date, mode (season or tournament), hashtag, statistics, complete, live stream flag and privacy, YouTube credentials, upstream URL (the page listing the season's draws on the competition's provider; see [upstream.md](upstream.md)) (`SeasonForm`). |
 | `list_venues(season_id)` | Venues and grounds with time zones and coordinates. |
@@ -160,23 +160,24 @@ The tools take the scoreboard fields of the admin forms (see [Scoreboards](compo
 
 | Tools | Scoreboard arguments |
 | --- | --- |
-| `create_division`, `create_divisions`, `update_division` | `periods`, `period_minutes`, `break_minutes`, `half_time_minutes`, `period_name`, `scoreboard_template` |
-| `create_stage`, `create_stages`, `update_stage` | the same six |
+| `create_division`, `create_divisions`, `update_division` | `periods`, `period_minutes`, `break_minutes`, `half_time_minutes`, `period_name`, `scoreboard_template`, `overlay_template` |
+| `create_stage`, `create_stages`, `update_stage` | the same seven |
 | `create_match`, `update_match` | `periods`, `period_minutes`, `break_minutes`, `half_time_minutes`, `period_name` |
-| `create_competition`, `update_competition`, `create_season`, `update_season` | `scoreboard_template` |
+| `create_competition`, `update_competition`, `create_season`, `update_season` | `scoreboard_template`, `overlay_template` |
 | `create_venue`, `update_venue` | `scoreboard_auto_start` |
 
-A scoreboard template is tried out before it is saved (`scoreboard.check_template`), so one that does not compile or has no `{% board %}` is refused.
+An overlay template is a whole 1920x1080 frame laid over a ground's live stream; like a scoreboard template, the one nearest the match is used, stage first.
+Each template is tried out before it is saved (`scoreboard.check_template`), so one that does not compile or has no `{% board %}` is refused.
 On a stage or a match each timing value left empty is its parent's.
-To empty one again, `update_stage` and `update_match` take `clear_periods`, `clear_period_minutes`, `clear_break_minutes` and `clear_half_time_minutes`, and `period_name=""` or `scoreboard_template=""` empties the text.
+To empty one again, `update_stage` and `update_match` take `clear_periods`, `clear_period_minutes`, `clear_break_minutes` and `clear_half_time_minutes`, and `period_name=""`, `scoreboard_template=""` or `overlay_template=""` empties the text.
 A division always has a number of periods and a break length, so `update_division` takes only `clear_period_minutes` (a board with no clock) and `clear_half_time_minutes` (half time as long as the other breaks).
 
 The records these tools return carry the same fields.
 `get_season` adds them to the season, its divisions, stages and venues, and `get_match` gives a match's own timing and `scoreboard_timing`, the timing its board runs after the match, stage and division are taken in turn.
 
-A scoreboard template is a whole page, so a response that lists many records gives `has_scoreboard_template`, whether the record has a template of its own, in place of the text:
+A template is a whole page, so a response that lists many records gives `has_scoreboard_template` and `has_overlay_template`, whether the record has a template of its own, in place of the text:
 
-| Tool | Template text | `has_scoreboard_template` |
+| Tool | Template text | `has_scoreboard_template`, `has_overlay_template` |
 | --- | --- | --- |
 | `list_competitions` | | each competition and season |
 | `get_competition` | the competition | each of its seasons |

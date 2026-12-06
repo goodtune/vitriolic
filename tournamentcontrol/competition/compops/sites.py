@@ -1336,8 +1336,9 @@ class CompOpsSite(Application):
             "ground": ground.slug,
         }
         # A template written in the admin for the match's stage, division,
-        # season or competition draws the board in place of the project's.
-        template_key, template_source = scoreboard.template_for(season, match)
+        # season or competition draws the board (or the overlay) in place of
+        # the project's.
+        template_key, template_source = scoreboard.template_for(season, match, variant)
         return {
             "season": season,
             "ground": ground,
@@ -1354,6 +1355,7 @@ class CompOpsSite(Application):
             "clock": clock,
             "moment": moment,
             "dots": dots,
+            "scored": scoreboard.scored(match, clock) if match else None,
             "can_start": clock is not None and clock.start is None,
             "board_url": reverse("compops:scoreboard-board", kwargs=names),
             "events_url": reverse("compops:scoreboard-events", kwargs=names),
@@ -1387,12 +1389,17 @@ class CompOpsSite(Application):
         context["asks"] = any(team["players"] for _side, team in context["sides"])
         return context
 
-    def scoreboard_fragments(self, request, season, ground, scorer=False):
-        """The board, or the scorer's copy of it, as it is now."""
-        if scorer:
+    def scoreboard_fragments(self, request, season, ground, board="display"):
+        """
+        The board as it is now, drawn for the page that asked (``board``):
+        the big screen (``display``), the live stream's frame (``overlay``)
+        or the scorer's copy, with the buttons (``scorer``).
+        """
+        if board == "scorer":
             context = self.scorer_context(request, season, ground)
             return [render_fragment(request, "scorer", **context)]
-        context = self.scoreboard_context(request, season, ground)
+        variant = "overlay" if board == "overlay" else "display"
+        context = self.scoreboard_context(request, season, ground, variant)
         if context["template_source"]:
             return [
                 scoreboard.render_custom(
@@ -1401,7 +1408,8 @@ class CompOpsSite(Application):
                     board_only=True,
                 )
             ]
-        return [render_fragment(request, "board", **context)]
+        partial = "overlay" if variant == "overlay" else "board"
+        return [render_fragment(request, partial, **context)]
 
     def scoreboard_page(self, request, season, ground, variant):
         """
@@ -1416,7 +1424,8 @@ class CompOpsSite(Application):
                     context["template_source"], scoreboard.plain_context(context)
                 )
             )
-        return self.render(request, self.template_path("scoreboard.html"), context)
+        page = "overlay.html" if variant == "overlay" else "scoreboard.html"
+        return self.render(request, self.template_path(page), context)
 
     async def scoreboard_ground(self, season, slug):
         try:
@@ -1460,12 +1469,12 @@ class CompOpsSite(Application):
         it moves to the next match by itself. The scorer's page says that it
         is one (the ``board`` signal) and is sent its own copy.
         """
-        scorer = (read_signals(request) or {}).get("board") == "scorer"
-        if scorer:
+        board = (read_signals(request) or {}).get("board", "display")
+        if board == "scorer":
             if not request.user.is_authenticated:
                 return redirect_to_login(request.get_full_path())
             require(can_score(request.user, season))
-        (html,) = self.scoreboard_fragments(request, season, ground, scorer)
+        (html,) = self.scoreboard_fragments(request, season, ground, board)
         return fragment_response(request, html)
 
     @scoreboard_view
@@ -1487,7 +1496,7 @@ class CompOpsSite(Application):
         )
         return patches(
             request,
-            lambda: self.scoreboard_fragments(request, season, ground, scorer=True),
+            lambda: self.scoreboard_fragments(request, season, ground, "scorer"),
             signals=signals,
             redirect_to=reverse(
                 "compops:scorer",

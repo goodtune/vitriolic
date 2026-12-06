@@ -16,6 +16,7 @@ import dataclasses
 import datetime
 import hashlib
 import json
+import re
 
 from django.db import transaction
 from django.template import Context, Engine, TemplateDoesNotExist, TemplateSyntaxError
@@ -26,11 +27,17 @@ from django.utils.translation import gettext as _
 
 from tournamentcontrol.competition.compops import queries
 from tournamentcontrol.competition.compops.board_tag import RENDERED
+from tournamentcontrol.competition.compops.default_settings import (
+    OVERLAY_SCORED_SECONDS,
+)
 from tournamentcontrol.competition.models import Match, MatchEvent
 
 #: The channel of a season's bus that its scoreboards listen to. A tap of a
 #: scorer's button is news to a board, and noise in the ops desk's activity.
 SCOPE = "scoreboard"
+
+#: The name of a board that ``{% board %}`` rendered: its element's id.
+BOARD_ID = re.compile(r'^<div id="([^"]+)"')
 
 #: How long a finished match stays on the board before the next one takes it.
 HOLD = datetime.timedelta(minutes=2)
@@ -275,6 +282,48 @@ def live_events(match):
     return events
 
 
+def scored(match, clock):
+    """
+    The latest live score of ``match`` whose scorer is named, for the
+    overlay to show across its bar: ``pk``, ``side``, the player's shirt
+    ``number`` (``None`` when the team gave none) and ``name``, and ``time``,
+    how far into the match it was scored ("13:20"; empty without a clock).
+    ``seconds`` is how long the overlay shows it. ``None`` when no score of
+    the match names its scorer.
+
+    The scorer is named after the score is recorded, so this changes when a
+    name is given, which is when the overlay shows it.
+    """
+    event = (
+        match.events.live()
+        .filter(kind=MatchEvent.Kind.SCORE, player__isnull=False)
+        .select_related("player")
+        .order_by("-recorded_at", "-pk")
+        .first()
+    )
+    if event is None:
+        return None
+    team = getattr(match, f"{event.side}_team")
+    number = (
+        team.people.filter(person=event.player).values_list("number", flat=True).first()
+        if team is not None
+        else None
+    )
+    time = ""
+    if clock is not None and event.period and event.remaining is not None:
+        played = (event.period - 1) * clock.period + clock.period - event.remaining
+        minutes, seconds = divmod(max(played, 0), 60)
+        time = f"{minutes:02d}:{seconds:02d}"
+    return {
+        "pk": event.pk,
+        "side": event.side,
+        "number": number,
+        "name": f"{event.player.first_name} {event.player.last_name}",
+        "time": time,
+        "seconds": OVERLAY_SCORED_SECONDS,
+    }
+
+
 def clock_for(match, ground):
     """
     The clock of ``match`` on ``ground``, or ``None`` when nothing gives it a
@@ -442,23 +491,26 @@ ENGINE = Engine(
 SCOPES = ("stage", "division", "season", "competition")
 
 
-def template_for(season, match=None):
+def template_for(season, match=None, variant="display"):
     """
-    The scoreboard template written in the admin that applies, as
-    ``(key, source)``: that of the match's stage, else its division, else the
-    season, else the competition. ``(None, None)`` when none of them has one,
-    and the project's own template draws the board.
+    The template written in the admin that applies, as ``(key, source)``:
+    for the big screen (``display``) a scope's scoreboard template, for the
+    live stream's frame (``overlay``) its overlay template. The match's stage
+    has it, else its division, else the season, else the competition.
+    ``(None, None)`` when none of them has one, and the project's own
+    template draws the board.
 
     The key names the scope and carries a digest of the source, so a page
     can tell that another template has taken over, or that its own was
     edited, and load itself again.
     """
+    field = "overlay_template" if variant == "overlay" else "scoreboard_template"
     owners = []
     if match is not None:
         owners += [("stage", match.stage), ("division", match.stage.division)]
     owners += [("season", season), ("competition", season.competition)]
     for scope, owner in owners:
-        source = owner.scoreboard_template
+        source = getattr(owner, field)
         if source.strip():
             digest = hashlib.sha256(source.encode()).hexdigest()[:12]
             return f"{scope}:{owner.pk}:{digest}", source
@@ -490,6 +542,7 @@ def plain_context(context):
         "clock": None,
         "moment": None,
         "dots": context["dots"],
+        "scored": context["scored"],
         "board_url": context["board_url"],
         "events_url": context["events_url"],
     }
@@ -557,12 +610,13 @@ def render_custom(source, context, board_only=False):
     """
     Render a template written in the admin with ``context`` (see
     ``plain_context``): the whole page, or only what its ``{% board %}`` tag
-    drew, which is what a live update sends.
+    drew (each of them, for a template with several), which is what a live
+    update sends.
     """
     boards = []
     page = ENGINE.from_string(source).render(Context({**context, RENDERED: boards}))
     if board_only:
-        return boards[0] if boards else ""
+        return "".join(boards)
     return page
 
 
@@ -587,6 +641,14 @@ SAMPLE = {
     "clock": {"periods": 2, "period_minutes": 20, "break_minutes": 5},
     "moment": {"kind": "period", "label": "1st Half", "display": "20:00", "period": 1},
     "dots": [{"kind": "period", "state": "on"}],
+    "scored": {
+        "pk": 1,
+        "side": "home",
+        "number": 7,
+        "name": "Sam Smith",
+        "time": "13:20",
+        "seconds": 8,
+    },
     "clock_attrs": "",
     "attrs": "",
     "scripts": "",
@@ -596,17 +658,20 @@ SAMPLE = {
 }
 
 
-def check_template(source):
+def check_template(source, variant="display"):
     """
-    Why ``source`` cannot be a scoreboard template, or ``None`` when it can:
-    it must compile and render with what a board is given, and it must mark
-    the part the live updates replace with ``{% board %}``.
+    Why ``source`` cannot be a scoreboard template (or, for ``overlay``, an
+    overlay template), or ``None`` when it can: it must compile and render
+    with what a board is given, and it must mark the part the live updates
+    replace with ``{% board %}``, giving each of several a name of its own.
     """
     if not source.strip():
         return None
     boards = []
     try:
-        ENGINE.from_string(source).render(Context({**SAMPLE, RENDERED: boards}))
+        ENGINE.from_string(source).render(
+            Context({**SAMPLE, "variant": variant, RENDERED: boards})
+        )
     except TemplateDoesNotExist as exc:
         return _(
             "A scoreboard template cannot include or extend another "
@@ -620,4 +685,11 @@ def check_template(source):
             "while a match is played: the live updates replace what is "
             "between them."
         )
+    names = [BOARD_ID.match(board).group(1) for board in boards]
+    twice = sorted({name for name in names if names.count(name) > 1})
+    if twice:
+        return _(
+            "Give each {%% board %%} a name of its own: the live updates find "
+            "them by it (%(names)s)."
+        ) % {"names": ", ".join(twice)}
     return None

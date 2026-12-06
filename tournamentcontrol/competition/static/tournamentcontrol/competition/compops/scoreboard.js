@@ -164,7 +164,8 @@
   var drawnBy = null;
 
   function tick() {
-    var board = document.getElementById("board");
+    // A template with several boards marks each with the template's key.
+    var board = document.querySelector("[data-template]");
     var template = board ? board.getAttribute("data-template") : null;
     if (drawnBy !== null && template !== null && template !== drawnBy) {
       drawnBy = template;
@@ -216,8 +217,52 @@
     last = { key: key, phase: phase };
   }
 
+  // Who scored: the board carries the latest score that names its scorer
+  // (#sb-scored, hidden). When a newer one arrives, its contents are swept
+  // across #sb-flash for data-seconds, then swept off to show the board
+  // beneath. The first one a page sees is old news, and a correction that
+  // brings back an earlier score is not news at all, so only a score newer
+  // than any seen is shown. The flash carries data-ignore-morph, so the
+  // updates that arrive while it shows leave it be.
+  var scoredSeen = 0;
+  var flashTimer = null;
+
+  function scoredEvent() {
+    var scored = document.getElementById("sb-scored");
+    return scored ? Number(scored.getAttribute("data-event")) : 0;
+  }
+
+  function flash() {
+    var scored = document.getElementById("sb-scored");
+    var target = document.getElementById("sb-flash");
+    if (!scored || !target) {
+      return;
+    }
+    var event = scoredEvent();
+    if (event <= scoredSeen) {
+      return;
+    }
+    scoredSeen = event;
+    var seconds = Number(scored.getAttribute("data-seconds")) || 8;
+    target.innerHTML = scored.innerHTML;
+    target.setAttribute("data-side", scored.getAttribute("data-side") || "");
+    target.classList.remove("out");
+    // A frame in its resting place first, so the sweep in is seen.
+    void target.offsetWidth;
+    target.classList.add("on");
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(function () {
+      target.classList.add("out");
+      flashTimer = setTimeout(function () {
+        target.classList.remove("on", "out");
+      }, 600);
+    }, seconds * 1000);
+  }
+
   function start() {
     tick();
+    scoredSeen = scoredEvent();
+    setInterval(flash, 100);
     // Often enough for each tenth of a period's last minute to be seen.
     setInterval(tick, 50);
     // A browser plays no sound until the page has been touched.

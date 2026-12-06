@@ -70,7 +70,7 @@ Every ground of a season has a scoreboard: the score of the match being played, 
 | Page | Route | For |
 | --- | --- | --- |
 | The board | `compops:scoreboard` | a large screen at the ground |
-| The overlay | `compops:scoreboard-overlay` | a layer over the live stream: one bar, with nothing behind it |
+| The overlay | `compops:scoreboard-overlay` | a 1920x1080 frame over the live stream, with nothing behind it |
 | The scorer | `compops:scorer` | a phone, with a button to add one and to take one off for each team |
 | The timekeeper | `compops:timekeeper` | whoever sounds the hooter: one button that starts the clocks of every field of a venue |
 
@@ -244,14 +244,58 @@ No model has a logo yet, so `_logo.html` shows a few letters for the team: its c
 A project can also replace the whole page for every board of the site: put its own `tournamentcontrol/competition/compops/scoreboard.html` ahead of this one on the template path.
 That template must keep the `board` partial, and inside it the ids and the data attributes of `#sb-clock`.
 
+### The overlay
+
+The overlay is a page of its own, `overlay.html`, drawn as a 1920x1080 frame.
+Every size in `overlay.css` is in `--u`, one pixel of that frame, so a browser source of any 16:9 size (such as 1280x720) shows the same frame, scaled.
+Along the bottom is the score bar: each team's logo and name, the two scores and the clock between them.
+Above the bar is the event, and below it the division and the period.
+A match with no clock shows its kick-off time where the clock would be.
+The four corners are left for logos at the top and watermarks at the bottom.
+
+Brand it as the board is branded: override the small templates it includes, in `tournamentcontrol/competition/compops/overlay/`.
+
+| Template | Where | Given |
+| --- | --- | --- |
+| `_logo_left.html` | the top left corner | the board's context; empty unless overridden |
+| `_logo_right.html` | the top right corner | the board's context; empty unless overridden |
+| `_watermark_left.html` | the bottom left corner | the board's context; empty unless overridden |
+| `_watermark_right.html` | the bottom right corner | the board's context; empty unless overridden |
+| `_title.html` | above the score bar | the board's context; the competition and the season unless overridden |
+| `_style.html` | in the page's head | nothing; set the `--ov-` variables of `overlay.css` in a `<style>` |
+
+Each team's logo is `scoreboard/_logo.html`, the same template as the board's.
+Until a model holds team logos it shows the team's letters; an override that draws an `<img>` or an `<svg>` has it fitted whole inside the cap at the end of the bar, whatever its shape, and nothing of it reaches past the cap.
+A corner holds an `<img>` or an `<svg>` of any shape: it is fitted inside the corner, against the frame's edge.
+`--ov-home-bg` and `--ov-away-bg` colour the two ends of the bar, and `--ov-accent` the line under the event and the name of the period.
+
+#### Who scored
+
+When a scorer names who scored, the overlay sweeps the scorer across the whole bar, in the scoring team's colour (`--ov-home-bg` or `--ov-away-bg`): how far into the match it was scored, the player's shirt number and name, and the team.
+After `COMPOPS_OVERLAY_SCORED_SECONDS` (8 unless changed) it sweeps off again, and the bar beneath shows the new score.
+How far into the match is counted from where the clock was: a score with 4:31 left of the first of two 20-minute halves was scored at 15:29.
+
+A score whose scorer is never named is not shown, and neither is the scorer of a score that a correction took off.
+A page that opens shows nothing it has already missed: only a scorer named while it is open is swept across the bar.
+
+The board carries the latest score that names its scorer in `#sb-scored`, which is hidden.
+`scoreboard.js` copies it into `#sb-flash` when a newer one arrives, and adds the class `on` to it for as long as the setting says, then `out` while it goes.
+`#sb-flash` has `data-ignore-morph`, so the live updates that arrive while it shows leave it alone.
+Later, the team colours will come from the database; for now they come from the template.
+
+The overlay asks for its own copy of the board (its `board` signal is `overlay`), so the live updates replace the `overlay` partial of `overlay.html`.
+Leave that template as it is, or keep the partial, its ids and the data attributes of `#sb-clock` in a template that replaces it.
+
 ### Write a whole page in the admin
 
-A competition, a season, a division and a stage each have a "Scoreboard template" field in the admin.
-It holds a whole page, as a Django template, that draws the boards of that scope in place of the usual one.
+A competition, a season, a division and a stage each have a "Scoreboard template" field and an "Overlay template" field in the admin.
+Each holds a whole page, as a Django template: the scoreboard template draws the boards of that scope, and the overlay template draws their overlays, in place of the usual ones.
 The template nearest the match is used: its stage's, else its division's, else the season's, else the competition's, else the project's template.
 A ground with no match today takes the season's, else the competition's.
+A scope's scoreboard template never draws its overlays, and its overlay template never draws its boards.
 
-`docs/examples/scoreboard-split.html` is a template to start from: the scores on the left, the clock on the right, the event's badge above the clock, and a picture behind them.
+`docs/examples/scoreboard-split.html` is a scoreboard template to start from: the scores on the left, the clock on the right, the event's badge above the clock, and a picture behind them.
+`docs/examples/overlay-broadcast.html` is an overlay template to start from: the 1920x1080 frame of the usual overlay, with placeholder logos in the four corners and the round and the field at the top.
 
 The look is the designer's.
 The live updates need four things of the template, and it is the designer's work to keep them:
@@ -260,20 +304,26 @@ The live updates need four things of the template, and it is the designer's work
 | --- | --- |
 | `{{ scripts }}` in the head | Datastar and the clock's script |
 | `{{ attrs }}` on the `<body>` | opens the event stream |
-| `{% board %}` and `{% endboard %}` | around the part that changes during a match; the updates replace what is between them |
+| `{% board %}` and `{% endboard %}` | around a part that changes during a match; the updates replace what is between them |
 | `{{ clock_attrs }}` on the clock's element, with `#sb-time` inside it | what the script counts the clock from, and where it writes the time |
+
+A template may have more than one board, such as an overlay's score bar at the bottom of the frame and the round at the top.
+Give each a name of its own in quotes, `{% board "where" %}`; the name is the `id` of the element the tag draws, and a board with no name is `board`.
+The updates send every board and replace each by its name, so what is outside the boards, such as a logo, is drawn once and never sent again.
+
+A template sweeps who scored across its own bar as the usual overlay does: put `#sb-scored`, hidden and inside a board, with what to show and `data-event`, `data-side` and `data-seconds` from `scored`, and `#sb-flash`, with `data-ignore-morph`, where to show it (see `docs/examples/overlay-broadcast.html`).
 
 `#sb-label` (the phase's name, such as "1st Half"; empty for a match of one period), `#sb-dots` (one `li` for each period and break; `dots` is empty for a match of one period) and `#sb-sound` (the button that turns the horn on) are used if they are there.
 The script sets the class of the clock's element to the phase (`before`, `period`, `break`, `over` or `ready`), for the template's styles to colour.
 `{{ styles }}` is the usual style sheet, for a template that wants to start from the usual look.
 
-The form tries a template before it saves it, and refuses one that does not compile or has no `{% board %}`.
+The form tries a template before it saves it, and refuses one that does not compile, has no `{% board %}`, or gives two boards the same name.
 
 A template written in the admin is given less than a template of the project's, because whoever may edit a stage may write one:
 
 - It has Django's own tags and filters and `{% board %}`.
   It cannot `{% load %}` a tag library, or include or extend another template.
-- It is given plain values, never a model: `competition`, `season`, `venue` and `ground` (each a `title`, most a `slug`), `match` (`pk`, `time`, `label`, `round`, `division`, `stage`), `home` and `away` (`name`, `code`, `score`), `clock` (`periods`, `period_minutes`, `break_minutes`, `half_time_minutes`), `moment` (`kind`, `label`, `display`, `period`), `dots` and `variant` (`display` or `overlay`).
+- It is given plain values, never a model: `competition`, `season`, `venue` and `ground` (each a `title`, most a `slug`), `match` (`pk`, `time`, `label`, `round`, `division`, `stage`), `home` and `away` (`name`, `code`, `score`), `clock` (`periods`, `period_minutes`, `break_minutes`, `half_time_minutes`), `moment` (`kind`, `label`, `display`, `period`), `dots`, `scored` (`pk`, `side`, `number`, `name`, `time`, `seconds`; `None` until a scorer is named) and `variant` (`display` or `overlay`).
   A model would let a template read anything it leads to, such as a season's YouTube secrets.
 
 Images are the designer's to host: a template names them by address, or draws them itself as the example does.
@@ -442,6 +492,7 @@ assign_perm("competition.stream_season", user, season)
 | `COMPOPS_EVENTS_OPTIONS` | `{}` | keyword arguments for the backend class; the Redis backend needs `{"url": "redis://localhost:6379/0"}` |
 | `COMPOPS_EVENTS_KEEPALIVE` | `20` | seconds between SSE keep-alive comments |
 | `COMPOPS_SCOREBOARD_SYNC` | `10` | seconds between the times a scoreboard is told the server's time |
+| `COMPOPS_OVERLAY_SCORED_SECONDS` | `8` | seconds an overlay shows who scored across its bar |
 | `COMPOPS_ACTIVITY_LENGTH` | `50` | events kept for the activity feed |
 
 ## Serving

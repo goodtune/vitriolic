@@ -709,23 +709,32 @@ class UpstreamTitleMixin:
 
 class ScoreboardTemplateMixin:
     """
-    A form with ``scoreboard_template``: a whole page, written here, to draw
-    the scoreboards of a competition, season, division or stage with. It is
-    tried out before it is saved (see ``scoreboard.check_template``), so a
-    template that cannot draw a board never reaches a screen.
+    A form with ``scoreboard_template`` and ``overlay_template``: a whole
+    page, written here, to draw the scoreboards of a competition, season,
+    division or stage with, and a whole frame to lay over their live streams.
+    Each is tried out before it is saved (see ``scoreboard.check_template``),
+    so a template that cannot draw a board never reaches a screen.
     """
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        field = self.fields.get("scoreboard_template")
-        if field is not None:
-            field.widget.attrs.update(
-                {"rows": 12, "spellcheck": "false", "class": "scoreboard-template"}
-            )
+        for name in ("scoreboard_template", "overlay_template"):
+            field = self.fields.get(name)
+            if field is not None:
+                field.widget.attrs.update(
+                    {"rows": 12, "spellcheck": "false", "class": "scoreboard-template"}
+                )
 
     def clean_scoreboard_template(self):
         source = self.cleaned_data.get("scoreboard_template") or ""
         problem = check_scoreboard_template(source)
+        if problem:
+            raise forms.ValidationError(problem)
+        return source
+
+    def clean_overlay_template(self):
+        source = self.cleaned_data.get("overlay_template") or ""
+        problem = check_scoreboard_template(source, "overlay")
         if problem:
             raise forms.ValidationError(problem)
         return source
@@ -740,6 +749,7 @@ class CompetitionForm(ScoreboardTemplateMixin, SuperUserSlugMixin, ModelForm):
             "enabled",
             "copy",
             "scoreboard_template",
+            "overlay_template",
             "slug",
             "slug_locked",
             "clubs",
@@ -785,6 +795,7 @@ class SeasonForm(
             "enable_experimental_views",
             "upstream_url",
             "scoreboard_template",
+            "overlay_template",
             "slug",
             "slug_locked",
         )
@@ -933,6 +944,7 @@ class DivisionForm(
             "half_time_minutes",
             "period_name",
             "scoreboard_template",
+            "overlay_template",
             "slug",
             "slug_locked",
         )
@@ -1112,6 +1124,7 @@ class StageForm(ScoreboardTemplateMixin, SuperUserSlugMixin, ModelForm):
             "period_name",
             "color",
             "scoreboard_template",
+            "overlay_template",
             "slug",
             "slug_locked",
         )
