@@ -20,8 +20,8 @@ import logging
 import re
 
 from django.db import transaction
-from django.template import Context, Engine, TemplateDoesNotExist, TemplateSyntaxError
 from django.http import Http404
+from django.template import Context, Engine, TemplateDoesNotExist, TemplateSyntaxError
 from django.templatetags.static import static
 from django.urls import NoReverseMatch
 from django.utils import timezone

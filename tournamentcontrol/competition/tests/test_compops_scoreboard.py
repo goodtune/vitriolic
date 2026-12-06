@@ -1537,6 +1537,27 @@ class TemplateCheckTests(TestCase):
     def test_example_in_the_docs_is_a_template_that_draws_a_board(self):
         self.assertEqual(scoreboard.check_template(EXAMPLE.read_text()), None)
 
+    def test_example_in_the_docs_shows_the_background_or_its_own_picture(self):
+        source = EXAMPLE.read_text()
+        background = {
+            "url": "/_backgrounds/green-gold.0123abcd.svg",
+            "colour": "#0a3920",
+        }
+        drawn = [
+            scoreboard.render_custom(source, {**scoreboard.SAMPLE, "background": b})
+            for b in (background, None)
+        ]
+        self.assertEqual(
+            [
+                (
+                    page.count('background:#0a3920 url("/_backgrounds/green-gold.'),
+                    page.count('background:#17602f url("data:image/svg+xml,'),
+                )
+                for page in drawn
+            ],
+            [(1, 0), (0, 1)],
+        )
+
     def test_example_overlay_in_the_docs_is_a_template_that_draws_its_boards(self):
         self.assertEqual(
             scoreboard.check_template(OVERLAY_EXAMPLE.read_text(), "overlay"), None

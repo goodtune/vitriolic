@@ -758,6 +758,69 @@ def test_scoreboard_clock_runs_smoothly_through_updates_and_time_syncs(
     assert len(streams_opened) == 1, streams_opened
 
 
+def test_scoreboard_background_stays_put_through_live_updates(
+    browser,
+    settings,
+    login,
+    asgi_live_server,
+    tournament,
+    django_user_model,
+    screenshot_dir,
+):
+    season = tournament["season"]
+    settings.COMPOPS_SCOREBOARD_BACKGROUND = "green-gold"
+    names = {"competition": "pacific-cup", "season": "pc26", "ground": "field-1"}
+    base = asgi_live_server.url
+    scorer = django_user_model.objects.create_user(
+        username="scorer", password="password"
+    )
+    assign_perm("competition.score_season", scorer, season)
+
+    screen = browser.new_context(viewport={"width": 1920, "height": 1080})
+    phone = browser.new_context(viewport={"width": 390, "height": 844})
+    try:
+        page = screen.new_page()
+        page.goto(base + reverse("compops:scoreboard", kwargs=names))
+        expect(page.locator("#sb-home-score")).to_have_text("0")
+        image = page.evaluate("getComputedStyle(document.body).backgroundImage")
+        assert re.fullmatch(r'url\(".*/_backgrounds/green-gold\.\w{8}\.svg"\)', image)
+        assert page.evaluate("getComputedStyle(document.body).backgroundColor") == (
+            "rgb(10, 57, 32)"
+        )
+        # Mark the body: a page that replaced it would lose the mark.
+        page.evaluate("document.body.dataset.mark = 'kept'")
+
+        scoring = phone.new_page()
+        login(scoring, base, "scorer")
+        scoring.goto(base + reverse("compops:scorer", kwargs=names))
+        scoring.get_by_role("button", name="Add one to Australia").click()
+        expect(scoring.locator("#sc-home-score")).to_have_text("1")
+
+        # The score is updated, and the body and its background are untouched.
+        expect(page.locator("#sb-home-score")).to_have_text("1")
+        assert page.evaluate("document.body.dataset.mark") == "kept"
+        assert page.evaluate("getComputedStyle(document.body).backgroundImage") == image
+        page.screenshot(
+            path=str(screenshot_dir / "compops_scoreboard_background_16x9.png")
+        )
+        page.set_viewport_size({"width": 1080, "height": 1920})
+        expect(page.locator("#sb-home-score")).to_have_text("1")
+        page.screenshot(
+            path=str(screenshot_dir / "compops_scoreboard_background_9x16.png")
+        )
+
+        # The overlay, laid over a live stream, has nothing behind it.
+        page.set_viewport_size({"width": 1920, "height": 1080})
+        page.goto(base + reverse("compops:scoreboard-overlay", kwargs=names))
+        expect(page.locator("#sb-home-score")).to_have_text("1")
+        assert page.evaluate("getComputedStyle(document.body).backgroundImage") == (
+            "none"
+        )
+    finally:
+        phone.close()
+        screen.close()
+
+
 def test_scoreboard_drawn_by_a_template_written_in_the_admin(
     page,
     browser,
