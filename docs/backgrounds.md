@@ -56,6 +56,7 @@ Every bubble starts below the canvas and leaves above it, glow included, so its 
 
 The motion is CSS animation, not SMIL.
 A viewer who asks for reduced motion (`prefers-reduced-motion: reduce`) sees a still picture.
+Test this with the browser's own setting, such as Chromium's `--force-prefers-reduced-motion`: Chromium doesn't pass emulated media from its developer tools on to an image.
 
 ## Themes
 
