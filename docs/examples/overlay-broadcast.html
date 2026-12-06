@@ -1,0 +1,108 @@
+{% comment %}
+An overlay template to paste into the admin: a 1920x1080 frame for a live
+stream, with logos in the top corners, watermarks in the bottom corners, the
+score bar along the bottom with the event above it, and the round and the
+field at the top. See "Write an overlay in the admin" in docs/compops.md.
+
+What the live updates need, and nothing else is fixed:
+
+- the scripts variable in the head, and the attrs variable on the body;
+- a board tag and its endboard around each part that changes during a
+  match; give each of several a name of its own, as this one does;
+- the clock_attrs variable on the clock's element, with #sb-time inside it
+  (and #sb-label if it is wanted);
+- for who scored to be swept across the bar: #sb-scored, hidden, inside a
+  board, with what to show, and #sb-flash, with data-ignore-morph, where to
+  show it. The script copies the one into the other and adds the class "on"
+  to #sb-flash for data-seconds, then "out" as it goes.
+
+Every size is in --u, one pixel of the 1920x1080 frame, so a browser source
+of any 16:9 size shows the same frame. Put your own logos in the four
+corners: an <img> with the address of each, where the placeholders are.
+{% endcomment %}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ ground.title }} · {{ competition.title }}</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&display=swap">
+{{ scripts }}
+<style>
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;overflow:hidden;background:transparent}
+body{--u:min(calc(100vw / 1920),calc(100vh / 1080));--home:#0f4c81;--away:#e4572e;--plate:#0b0e13;--accent:#ffd60a;font-family:"Barlow Condensed","Helvetica Neue",Arial,sans-serif;color:#fff;text-transform:uppercase}
+.frame{position:relative;width:calc(1920 * var(--u));height:calc(1080 * var(--u));margin:0 auto;top:50%;transform:translateY(-50%)}
+.corner{position:absolute;display:flex}
+.corner img,.corner svg{display:block;height:100%;width:auto;max-width:100%}
+.top{top:calc(32 * var(--u));height:calc(150 * var(--u));width:calc(180 * var(--u))}
+.bottom{bottom:calc(32 * var(--u));height:calc(110 * var(--u));width:calc(220 * var(--u));align-items:flex-end}
+.left{left:calc(48 * var(--u))}
+.right{right:calc(48 * var(--u));justify-content:flex-end}
+.shadow{box-shadow:0 calc(6 * var(--u)) calc(24 * var(--u)) rgba(0,0,0,.45)}
+/* The round and the field, at the top of the frame. */
+#where{position:absolute;top:calc(40 * var(--u));left:50%;transform:translateX(-50%)}
+.chip{padding:calc(8 * var(--u)) calc(24 * var(--u));background:var(--plate);border-left:calc(6 * var(--u)) solid var(--accent);font-size:calc(26 * var(--u));font-weight:600;letter-spacing:.08em}
+/* The event, the score bar and the division, along the bottom. */
+#board{position:absolute;left:50%;bottom:calc(64 * var(--u));transform:translateX(-50%);display:flex;flex-direction:column;align-items:center}
+.event{border-radius:calc(14 * var(--u)) calc(14 * var(--u)) 0 0;padding:calc(6 * var(--u)) calc(28 * var(--u));background:var(--plate);border-bottom:calc(4 * var(--u)) solid var(--accent);font-size:calc(28 * var(--u));font-weight:600;letter-spacing:.06em;white-space:nowrap}
+.bar{position:relative;display:flex;height:calc(68 * var(--u));border-radius:calc(14 * var(--u));overflow:hidden}
+.side{display:flex;align-items:center;justify-content:center;width:calc(400 * var(--u));padding:0 calc(20 * var(--u));font-size:calc(34 * var(--u));font-weight:700;letter-spacing:.03em;white-space:nowrap;overflow:hidden}
+.home{background:var(--home)}
+.away{background:var(--away)}
+.score{display:grid;place-items:center;width:calc(96 * var(--u));background:#fff;color:var(--plate);font-size:calc(50 * var(--u));font-weight:700;font-variant-numeric:tabular-nums}
+#sb-clock,.kickoff{display:grid;place-items:center;width:calc(220 * var(--u));background:var(--plate);font-size:calc(50 * var(--u));font-weight:700;font-variant-numeric:tabular-nums}
+/* The countdown to a period's start is in another colour from the period's own. */
+#sb-clock.before,#sb-clock.break,#sb-clock.ready,.kickoff{color:#4cc9f0}
+#sb-clock.over{color:#aab4c0}
+.meta{display:flex;border-radius:0 0 calc(14 * var(--u)) calc(14 * var(--u));overflow:hidden;background:var(--plate);font-size:calc(24 * var(--u));font-weight:600;letter-spacing:.08em}
+.meta span{padding:calc(7 * var(--u)) calc(22 * var(--u))}
+#sb-label{border-left:calc(2 * var(--u)) solid rgba(255,255,255,.25);color:var(--accent)}
+#sb-label:empty{display:none}
+/* Who scored, swept across the bar in the team's colour, then swept off. */
+#sb-flash{position:absolute;inset:0;display:flex;align-items:center;gap:calc(24 * var(--u));padding:0 calc(28 * var(--u));background:var(--home);font-weight:700;white-space:nowrap;visibility:hidden;clip-path:inset(0 100% 0 0)}
+#sb-flash[data-side=away]{background:var(--away)}
+#sb-flash.on{visibility:visible;clip-path:inset(0 0 0 0);transition:clip-path .45s ease-out}
+#sb-flash.on.out{clip-path:inset(0 0 0 100%);transition:clip-path .45s ease-in}
+.flash-time{padding:calc(4 * var(--u)) calc(14 * var(--u));border-radius:calc(8 * var(--u));background:var(--plate);font-size:calc(34 * var(--u))}
+.flash-number{font-size:calc(52 * var(--u))}
+.flash-name{flex:1;font-size:calc(44 * var(--u))}
+</style>
+</head>
+<body {{ attrs }}>
+<div class="frame">
+	{# The logos and the watermarks do not change during a match, so they are outside the boards. #}
+	<div class="corner top left"><svg viewBox="0 0 120 140" role="img" aria-label="{{ competition.title }}"><path d="M10 10h100v70c0 30-25 45-50 55C35 125 10 110 10 80z" fill="#0f4c81" stroke="#fff" stroke-width="6"/></svg></div>
+	<div class="corner top right"><svg viewBox="0 0 120 140" role="img" aria-label="Broadcaster"><path d="M10 10h100v70c0 30-25 45-50 55C35 125 10 110 10 80z" fill="#222" stroke="#fff" stroke-width="6"/></svg></div>
+	<div class="corner bottom left"><svg viewBox="0 0 220 90" role="img" aria-label="Sponsor"><rect x="3" y="3" width="214" height="84" rx="10" fill="#fff" fill-opacity=".85"/></svg></div>
+	<div class="corner bottom right"><svg viewBox="0 0 220 90" role="img" aria-label="Partner"><rect x="3" y="3" width="214" height="84" rx="10" fill="#fff" fill-opacity=".85"/></svg></div>
+	{% board %}
+		{% if match %}
+			<div class="event shadow">{{ competition.title }} · {{ season.title }}</div>
+			<div class="bar shadow">
+				<div class="side home">{{ home.name }}</div>
+				<div class="score" id="sb-home-score">{{ home.score }}</div>
+				{% if clock %}
+					<div class="{{ moment.kind }}" {{ clock_attrs }}><span id="sb-time">{{ moment.display }}</span></div>
+				{% else %}
+					<div class="kickoff">{{ match.time }}</div>
+				{% endif %}
+				<div class="score" id="sb-away-score">{{ away.score }}</div>
+				<div class="side away">{{ away.name }}</div>
+				<div id="sb-flash" data-ignore-morph></div>
+			</div>
+			{% if scored %}
+				<div id="sb-scored" hidden data-event="{{ scored.pk }}" data-side="{{ scored.side }}" data-seconds="{{ scored.seconds }}">
+					{% if scored.time %}<span class="flash-time">{{ scored.time }}</span>{% endif %}
+					{% if scored.number is not None %}<span class="flash-number">{{ scored.number }}</span>{% endif %}
+					<span class="flash-name">{{ scored.name }}</span>
+				</div>
+			{% endif %}
+			<div class="meta shadow"><span>{{ match.division }}</span>{% if clock %}<span id="sb-label">{{ moment.label }}</span>{% endif %}</div>
+		{% endif %}
+	{% endboard %}
+	{% board "where" %}
+		{% if match %}<div class="chip shadow">{% if match.round %}Round {{ match.round }} · {% endif %}{{ ground.title }}</div>{% endif %}
+	{% endboard %}
+</div>
+</body>
+</html>

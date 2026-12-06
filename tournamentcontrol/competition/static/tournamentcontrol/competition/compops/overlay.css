@@ -1,0 +1,68 @@
+/* A ground's overlay: a 1920x1080 frame laid over its live stream, with
+   nothing behind it. Every size is in --u, one pixel of that frame, so a
+   browser source of any 16:9 size shows the same frame, scaled. To brand it,
+   set the --ov- variables (see overlay/_style.html). */
+body.overlay{
+	--u:min(calc(100vw / 1920),calc(100vh / 1080));
+	--ov-font:"Barlow","Helvetica Neue",Arial,sans-serif;
+	--ov-display:"Barlow Condensed","Barlow","Helvetica Neue",Arial,sans-serif;
+	--ov-home-bg:#c8102e;--ov-home-ink:#fff;--ov-home-cap:#8f0b21;
+	--ov-away-bg:#f2b705;--ov-away-ink:#10204a;--ov-away-cap:#c48f00;
+	--ov-score-bg:#fff;--ov-score-ink:#0b0e13;
+	--ov-clock-bg:#0b0e13;--ov-clock-ink:#fff;--ov-wait:#4cc9f0;--ov-over:#8d97a4;
+	--ov-plate-bg:#0b0e13;--ov-plate-ink:#fff;--ov-accent:#ffd60a;
+	--ov-shadow:0 calc(6 * var(--u)) calc(24 * var(--u)) rgba(0,0,0,.45);
+	--ov-radius:calc(14 * var(--u));
+	display:block;margin:0;padding:0;height:100vh;overflow:hidden;background:transparent;font-family:var(--ov-font);
+}
+.ov-frame{position:relative;width:calc(1920 * var(--u));height:calc(1080 * var(--u));margin:0 auto;top:50%;transform:translateY(-50%)}
+
+/* The four corners: logos at the top, watermarks at the bottom. */
+.ov-corner{position:absolute;display:flex;align-items:center}
+.ov-corner>img,.ov-corner>svg{display:block;flex:0 1 auto;min-width:0;width:auto;height:100%;max-width:100%;object-fit:contain}
+.ov-top{top:calc(32 * var(--u));width:calc(180 * var(--u));height:calc(150 * var(--u))}
+.ov-bottom{bottom:calc(32 * var(--u));width:calc(220 * var(--u));height:calc(130 * var(--u));align-items:flex-end;opacity:.9}
+.ov-left{left:calc(48 * var(--u));justify-content:flex-start}
+.ov-right{right:calc(48 * var(--u));justify-content:flex-end}
+
+/* The board: the event, the score bar, then the division and the period. */
+.ov-board{position:absolute;left:50%;bottom:calc(64 * var(--u));transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;font-family:var(--ov-display);text-transform:uppercase}
+.ov-title{max-width:calc(1100 * var(--u));margin-bottom:calc(-2 * var(--u));border-radius:var(--ov-radius) var(--ov-radius) 0 0;padding:calc(6 * var(--u)) calc(28 * var(--u)) calc(4 * var(--u));border-bottom:calc(4 * var(--u)) solid var(--ov-accent);background:var(--ov-plate-bg);color:var(--ov-plate-ink);font-size:calc(28 * var(--u));font-weight:600;line-height:1.1;letter-spacing:.06em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:var(--ov-shadow)}
+.ov-bar{position:relative;display:flex;align-items:stretch;height:calc(68 * var(--u));border-radius:var(--ov-radius);overflow:hidden;box-shadow:var(--ov-shadow)}
+.ov-side{display:flex;align-items:stretch;width:calc(430 * var(--u))}
+.ov-home{background:var(--ov-home-bg);color:var(--ov-home-ink)}
+.ov-away{background:var(--ov-away-bg);color:var(--ov-away-ink)}
+/* A team's logo fills its cap and never leaves it: an image is fitted
+   whole inside, whatever its shape. */
+.ov-logo{display:grid;place-items:center;flex:0 0 calc(110 * var(--u));min-width:0;padding:calc(6 * var(--u)) calc(14 * var(--u));overflow:hidden}
+.ov-home .ov-logo{background:var(--ov-home-cap)}
+.ov-away .ov-logo{background:var(--ov-away-cap)}
+.ov-logo img,.ov-logo svg{display:block;width:100%;height:100%;min-width:0;min-height:0;object-fit:contain}
+.ov-logo .sb-code{font-size:calc(34 * var(--u));font-weight:700;letter-spacing:.04em}
+.ov-name{flex:1;min-width:0;align-self:center;padding:0 calc(20 * var(--u));font-size:calc(34 * var(--u));font-weight:700;line-height:1;letter-spacing:.03em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
+.ov-score{display:grid;place-items:center;width:calc(96 * var(--u));background:var(--ov-score-bg);color:var(--ov-score-ink);font-size:calc(50 * var(--u));font-weight:700;font-variant-numeric:tabular-nums}
+.ov-clock{display:grid;place-items:center;width:calc(220 * var(--u));background:var(--ov-clock-bg);color:var(--ov-clock-ink);font-size:calc(50 * var(--u));font-weight:700;font-variant-numeric:tabular-nums}
+/* The countdown to a period's start is in another colour from the period's own. */
+.ov-clock.before,.ov-clock.break,.ov-clock.ready,.ov-clock.ov-kickoff{color:var(--ov-wait)}
+.ov-clock.over{color:var(--ov-over)}
+.ov-meta{display:flex;margin-top:calc(-1 * var(--u));border-radius:0 0 var(--ov-radius) var(--ov-radius);overflow:hidden;background:var(--ov-plate-bg);color:var(--ov-plate-ink);font-size:calc(24 * var(--u));font-weight:600;line-height:1;letter-spacing:.08em;box-shadow:var(--ov-shadow)}
+.ov-meta>span{padding:calc(7 * var(--u)) calc(22 * var(--u))}
+.ov-phase{border-left:calc(2 * var(--u)) solid rgba(255,255,255,.25);color:var(--ov-accent)}
+/* The one period of a match that has only one has no name. */
+.ov-phase:empty{display:none}
+
+/* Who scored: swept across the whole bar in the scoring team's colours, then
+   swept off to show the bar beneath (see scoreboard.js). */
+.ov-flash{position:absolute;inset:0;display:flex;align-items:center;gap:calc(24 * var(--u));padding:0 calc(28 * var(--u));background:var(--ov-home-bg);color:var(--ov-home-ink);visibility:hidden;clip-path:inset(0 100% 0 0);font-weight:700;white-space:nowrap}
+.ov-flash[data-side=away]{background:var(--ov-away-bg);color:var(--ov-away-ink)}
+.ov-flash.on{visibility:visible;clip-path:inset(0 0 0 0);transition:clip-path .45s cubic-bezier(.2,.8,.2,1)}
+.ov-flash.on.out{clip-path:inset(0 0 0 100%);transition:clip-path .45s cubic-bezier(.6,0,.8,.2)}
+.ov-flash>*{opacity:0;transform:translateX(calc(-40 * var(--u)))}
+.ov-flash.on>*{opacity:1;transform:none;transition:opacity .3s .25s,transform .4s .25s cubic-bezier(.2,.8,.2,1)}
+.ov-flash.on>.ov-flash-name{transition-delay:.35s}
+.ov-flash.on>.ov-flash-team{transition-delay:.45s}
+.ov-flash-time{padding:calc(4 * var(--u)) calc(14 * var(--u));border-radius:calc(8 * var(--u));background:var(--ov-clock-bg);color:var(--ov-clock-ink);font-size:calc(34 * var(--u));font-variant-numeric:tabular-nums}
+.ov-flash-number{min-width:calc(64 * var(--u));font-size:calc(52 * var(--u));text-align:center;font-variant-numeric:tabular-nums}
+.ov-flash-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:calc(44 * var(--u));letter-spacing:.04em}
+.ov-flash-team{font-size:calc(24 * var(--u));font-weight:600;letter-spacing:.08em;opacity:.85}
+.ov-flash.on>.ov-flash-team{opacity:.85}

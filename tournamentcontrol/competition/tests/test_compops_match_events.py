@@ -4,6 +4,7 @@ score, a correction, a start. The scoreboard itself is tested in
 ``test_compops_scoreboard``.
 """
 
+from django.test import override_settings
 from freezegun import freeze_time
 
 from tournamentcontrol.competition.compops import events, scoreboard
@@ -269,3 +270,87 @@ class WhoScoredTests(ScoreboardFixture):
         self.assert_http_302_found(url=self.reverse("compops:scorer", **self.kw))
         event.refresh_from_db()
         self.assertEqual(event.player, self.nine)
+
+    def scored(self):
+        """What the overlay carries of who scored, or ``None``."""
+        self.get("compops:scoreboard-overlay", **self.kw)
+        content = self.last_response.content.decode()
+        start = content.find('<div id="sb-scored"')
+        return content[start : content.index("</div>", start)] if start >= 0 else None
+
+    def test_overlay_carries_the_latest_score_that_names_its_scorer(self):
+        self.press("scorer-score", side="home", step="up")
+        # Not until the scorer is named.
+        unnamed = self.scored()
+        first = self.first.events.get()
+        self.pick(first, self.seven)
+        named = self.scored()
+        # A later score with nobody named leaves the named one on the overlay.
+        self.press("scorer-score", side="home", step="up")
+        self.assertEqual(
+            (unnamed, self.scored() == named),
+            (None, True),
+        )
+        second = self.first.events.order_by("-pk").first()
+        self.pick(second, self.nine)
+        self.assertEqual(
+            (named.split(">", 1)[0], self.scored().split(">", 1)[0]),
+            (
+                f'<div id="sb-scored" hidden data-event="{first.pk}" '
+                'data-side="home" data-seconds="8"',
+                f'<div id="sb-scored" hidden data-event="{second.pk}" '
+                'data-side="home" data-seconds="8"',
+            ),
+        )
+
+    def test_overlay_shows_when_the_score_was_scored_and_by_whom(self):
+        self.press("scorer-score", side="home", step="up")
+        self.pick(self.first.events.get(), self.seven)
+        self.get("compops:scoreboard-overlay", **self.kw)
+        # Five minutes into the first half of fifteen.
+        for element in (
+            '<span class="ov-flash-time">05:00</span>',
+            '<span class="ov-flash-number">7</span>',
+            '<span class="ov-flash-name">Jo Bloggs</span>',
+            '<span class="ov-flash-team">Australia</span>',
+            # Where it is swept across the bar; the live updates leave it be.
+            '<div class="ov-flash" id="sb-flash" data-ignore-morph '
+            'aria-live="polite"></div>',
+        ):
+            with self.subTest(element):
+                self.assertResponseContains(element)
+
+    def test_score_taken_off_goes_back_to_the_one_before(self):
+        self.press("scorer-score", side="home", step="up")
+        first = self.first.events.get()
+        self.pick(first, self.seven)
+        self.press("scorer-score", side="home", step="up")
+        self.pick(self.first.events.order_by("-pk").first(), self.nine)
+        self.press("scorer-score", side="home", step="down")
+        self.assertEqual(
+            self.scored().split(">", 1)[0],
+            f'<div id="sb-scored" hidden data-event="{first.pk}" '
+            'data-side="home" data-seconds="8"',
+        )
+
+    @override_settings(COMPOPS_OVERLAY_SCORED_SECONDS=3)
+    def test_how_long_the_overlay_shows_who_scored_is_a_setting(self):
+        self.press("scorer-score", side="home", step="up")
+        event = self.first.events.get()
+        self.pick(event, self.seven)
+        self.assertEqual(
+            self.scored().split(">", 1)[0],
+            f'<div id="sb-scored" hidden data-event="{event.pk}" '
+            'data-side="home" data-seconds="3"',
+        )
+
+    def test_template_written_in_the_admin_is_given_who_scored(self):
+        self.division.overlay_template = (
+            "{% board %}{{ scored.number }} {{ scored.name }} {{ scored.side }} "
+            "{{ scored.time }} {{ scored.seconds }}{% endboard %}"
+        )
+        self.division.save()
+        self.press("scorer-score", side="home", step="up")
+        self.pick(self.first.events.get(), self.seven)
+        self.get("compops:scoreboard-overlay", **self.kw)
+        self.assertIn("7 Jo Bloggs home 05:00 8", self.last_response.content.decode())

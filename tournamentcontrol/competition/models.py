@@ -328,6 +328,15 @@ class Competition(AdminUrlMixin, OrderedSitemapNode):
         ),
     )
 
+    overlay_template = models.TextField(
+        blank=True,
+        verbose_name=_("Overlay template"),
+        help_text=_(
+            "A whole 1920x1080 frame to lay over the live streams of this competition, in "
+            "place of the usual one. Leave it empty to use the site's."
+        ),
+    )
+
     # Synchronisation from an upstream competition management provider
     # (MySideline, revolutioniseSPORT, ...). The organisation's page on the
     # provider identifies the provider and lives on the Competition; each
@@ -641,6 +650,15 @@ class Season(AdminUrlMixin, OrderedSitemapNode):
         help_text=_(
             "A whole page to draw the scoreboards of this season with, in place of "
             "the usual one. Leave it empty to use the competition's."
+        ),
+    )
+
+    overlay_template = models.TextField(
+        blank=True,
+        verbose_name=_("Overlay template"),
+        help_text=_(
+            "A whole 1920x1080 frame to lay over the live streams of this season, in "
+            "place of the usual one. Leave it empty to use the competition's."
         ),
     )
 
@@ -1232,6 +1250,15 @@ class Division(
         ),
     )
 
+    overlay_template = models.TextField(
+        blank=True,
+        verbose_name=_("Overlay template"),
+        help_text=_(
+            "A whole 1920x1080 frame to lay over the live streams of this division, in "
+            "place of the usual one. Leave it empty to use the season's."
+        ),
+    )
+
     # The timing of a match of the division, for its scoreboard clock. With
     # no period length the scoreboard shows the score and no clock.
     periods = models.PositiveSmallIntegerField(
@@ -1725,6 +1752,15 @@ class Stage(AdminUrlMixin, OrderedSitemapNode):
         help_text=_(
             "A whole page to draw the scoreboards of this stage with, in place of "
             "the usual one. Leave it empty to use the division's."
+        ),
+    )
+
+    overlay_template = models.TextField(
+        blank=True,
+        verbose_name=_("Overlay template"),
+        help_text=_(
+            "A whole 1920x1080 frame to lay over the live streams of this stage, in "
+            "place of the usual one. Leave it empty to use the division's."
         ),
     )
 

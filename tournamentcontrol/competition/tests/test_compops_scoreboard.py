@@ -548,22 +548,71 @@ class DisplayTests(ScoreboardFixture):
             content,
         )
 
-    def test_overlay_is_the_same_board_with_no_horn_to_turn_on(self):
+    def test_overlay_is_a_frame_of_its_own_with_no_horn_to_turn_on(self):
+        self.first.home_team_progress_score = 3
+        self.first.save()
         self.get("compops:scoreboard-overlay", **self.kw)
         self.assert_http_200_ok()
+        events_url = self.reverse("compops:scoreboard-events", **self.kw)
+        board_url = self.reverse("compops:scoreboard-board", **self.kw)
         content = self.last_response.content.decode()
+        # It listens for changes, and asks for its board again by itself.
+        for piece in (
+            'class="overlay" data-signals__ifmissing="{board: \'overlay\'}" '
+            'data-indicator="connected" '
+            f"data-effect=\"@get('{events_url}', {{retryMaxCount: 1000}})\"",
+            f'<div id="board" class="ov-board" data-template="default" '
+            f"data-on-interval__duration.20s=\"@get('{board_url}')\">",
+        ):
+            with self.subTest(piece[:40]):
+                self.assertIn(piece, content)
+        for element in (
+            '<link rel="stylesheet" '
+            'href="/static/tournamentcontrol/competition/compops/overlay.css">',
+            f'<div class="ov-title" id="ov-title">'
+            f"{self.season.competition.title} · {self.season.title}\n</div>",
+            '<div class="ov-name" id="sb-home-name">Australia</div>',
+            '<div class="ov-score" id="sb-home-score">3</div>',
+            '<div class="ov-time" id="sb-time">10:00</div>',
+            '<div class="ov-score" id="sb-away-score">0</div>',
+            '<div class="ov-name" id="sb-away-name">New Zealand</div>',
+            '<span class="ov-division">Men&#x27;s Open</span>',
+            '<span class="ov-phase" id="sb-label">1st Half</span>',
+        ):
+            with self.subTest(element[:40]):
+                self.assertResponseContains(element)
         self.assertEqual(
             (
-                content.count('class="scoreboard overlay"'),
-                content.count('id="sb-home-score"'),
+                content.count('<div class="ov-corner ov-top ov-left">'),
+                content.count('<div class="ov-corner ov-top ov-right">'),
+                content.count('<div class="ov-corner ov-bottom ov-left">'),
+                content.count('<div class="ov-corner ov-bottom ov-right">'),
                 content.count('id="sb-sound"'),
+                content.count("sb-board"),
             ),
-            (1, 1, 0),
+            (1, 1, 1, 1, 0, 0),
         )
-        self.get("compops:scoreboard", **self.kw)
-        self.assertResponseContains(
-            '<button type="button" id="sb-sound" class="sb-sound">'
-            "Tap to turn the horn on</button>"
+
+    def test_overlay_of_a_match_with_no_clock_shows_its_kick_off(self):
+        self.division.period_minutes = None
+        self.division.save()
+        self.get("compops:scoreboard-overlay", **self.kw)
+        self.assertResponseContains('<div class="ov-clock ov-kickoff">19:00</div>')
+        self.assertEqual(self.last_response.content.decode().count("sb-clock"), 0)
+
+    def test_overlay_asks_for_its_own_copy_of_the_board(self):
+        # The overlay says it is one (the ``board`` signal), and is sent the
+        # frame's board in place of the big screen's.
+        self.get(
+            "compops:scoreboard-board",
+            data={"datastar": '{"board": "overlay"}'},
+            extra=DATASTAR,
+            **self.kw,
+        )
+        body = b"".join(self.last_response.streaming_content).decode()
+        self.assertEqual(
+            (body.count('id="board" class="ov-board"'), body.count("sb-board")),
+            (1, 0),
         )
 
     def test_board_fragment_is_the_board_alone(self):
@@ -1109,6 +1158,7 @@ class SettingsFormTests(TestCase):
 
 #: The worked example of the docs, which a designer starts from.
 EXAMPLE = Path(__file__).parents[3] / "docs" / "examples" / "scoreboard-split.html"
+OVERLAY_EXAMPLE = EXAMPLE.with_name("overlay-broadcast.html")
 
 CUSTOM = (
     "<!doctype html><html><head><title>{{ ground.title }}</title>"
@@ -1204,10 +1254,72 @@ class CustomTemplateTests(ScoreboardFixture):
         # None of the usual page is there.
         self.assertEqual(content.count("sb-brand"), 0)
 
-    def test_overlay_is_drawn_by_the_same_template(self):
+    def test_overlay_is_drawn_by_its_own_template_and_not_the_boards(self):
         self.write(self.division)
         self.get("compops:scoreboard-overlay", **self.kw)
-        self.assertIn('class="mine overlay"', self.last_response.content.decode())
+        self.assertEqual(self.last_response.content.decode().count('class="mine'), 0)
+        self.division.overlay_template = CUSTOM.replace("mine", "frame")
+        self.division.save()
+        self.get("compops:scoreboard-overlay", **self.kw)
+        self.assertIn('class="frame overlay"', self.last_response.content.decode())
+        self.get("compops:scoreboard", **self.kw)
+        self.assertIn('class="mine display"', self.last_response.content.decode())
+
+    def test_nearest_scope_to_the_match_has_its_overlay_template_used(self):
+        competition = self.season.competition
+        owners = [self.stage, self.division, self.season, competition]
+        used = []
+        for owner in owners:
+            owner.overlay_template = f"{CUSTOM}<!-- {type(owner).__name__} -->"
+            owner.save()
+        for owner in owners:
+            self.first.refresh_from_db()
+            self.season.refresh_from_db()
+            key, source = scoreboard.template_for(self.season, self.first, "overlay")
+            used.append((key.rsplit(":", 1)[0], source.rsplit(" ", 2)[1]))
+            # The next out is used once this one is emptied.
+            owner.overlay_template = "  "
+            owner.save()
+        self.first.refresh_from_db()
+        self.season.refresh_from_db()
+        self.assertEqual(
+            (used, scoreboard.template_for(self.season, self.first, "overlay")),
+            (
+                [
+                    (f"stage:{self.stage.pk}", "Stage"),
+                    (f"division:{self.division.pk}", "Division"),
+                    (f"season:{self.season.pk}", "Season"),
+                    (f"competition:{competition.pk}", "Competition"),
+                ],
+                (None, None),
+            ),
+        )
+
+    def test_live_update_of_an_overlay_is_each_of_its_boards(self):
+        self.division.overlay_template = (
+            '<body {{ attrs }}>{% board %}<b id="sb-home-score">{{ home.score }}</b>'
+            '{% endboard %}<img src="logo.png">'
+            '{% board "where" %}{{ ground.title }}{% endboard %}</body>'
+        )
+        self.division.save()
+        self.get(
+            "compops:scoreboard-board",
+            data={"datastar": '{"board": "overlay"}'},
+            extra=DATASTAR,
+            **self.kw,
+        )
+        body = b"".join(self.last_response.streaming_content).decode()
+        key, _ = scoreboard.template_for(self.season, self.first, "overlay")
+        board_url = self.reverse("compops:scoreboard-board", **self.kw)
+        # The first board asks for them all again; each says who drew it.
+        self.assertIn(
+            f'<div id="board" data-template="{key}" '
+            f"data-on-interval__duration.20s=\"@get('{board_url}')\">"
+            '<b id="sb-home-score">0</b></div>'
+            f'<div id="where" data-template="{key}">Field 1</div>',
+            body,
+        )
+        self.assertEqual(body.count("logo.png"), 0)
 
     def test_live_update_is_the_templates_board_alone(self):
         self.write(self.division)
@@ -1292,6 +1404,47 @@ class TemplateCheckTests(TestCase):
     def test_example_in_the_docs_is_a_template_that_draws_a_board(self):
         self.assertEqual(scoreboard.check_template(EXAMPLE.read_text()), None)
 
+    def test_example_overlay_in_the_docs_is_a_template_that_draws_its_boards(self):
+        self.assertEqual(
+            scoreboard.check_template(OVERLAY_EXAMPLE.read_text(), "overlay"), None
+        )
+
+    def test_boards_are_named_with_a_word_of_their_own(self):
+        cases = {
+            "two names": (
+                '{% board %}{% endboard %}{% board "bar" %}{% endboard %}',
+                None,
+            ),
+            "one name twice": (
+                '{% board "bar" %}{% endboard %}{% board "bar" %}{% endboard %}',
+                "Give each {% board %} a name of its own: the live updates find "
+                "them by it (bar).",
+            ),
+            "two with no name": (
+                "{% board %}{% endboard %}{% board %}{% endboard %}",
+                "Give each {% board %} a name of its own: the live updates find "
+                "them by it (board).",
+            ),
+            "a name not in quotes": (
+                "{% board bar %}{% endboard %}",
+                "This is not a template: Put the name of a {% board %} in quotes: "
+                '{% board "bar" %}.',
+            ),
+            "a name that is no id": (
+                '{% board "1 bar" %}{% endboard %}',
+                "This is not a template: The name of a {% board %} starts with a "
+                "letter and has only letters, digits, - and _ (1 bar).",
+            ),
+            "two names at once": (
+                '{% board "bar" "title" %}{% endboard %}',
+                "This is not a template: {% board %} takes one name at most, "
+                "in quotes.",
+            ),
+        }
+        for name, (source, problem) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(scoreboard.check_template(source, "overlay"), problem)
+
     def test_each_scopes_form_takes_a_template_and_refuses_a_bad_one(self):
         match = factories.MatchFactory.create()
         stage = match.stage
@@ -1309,6 +1462,11 @@ class TemplateCheckTests(TestCase):
                     form.clean_scoreboard_template()
                 form.cleaned_data = {"scoreboard_template": CUSTOM}
                 self.assertEqual(form.clean_scoreboard_template(), CUSTOM)
+                form.cleaned_data = {"overlay_template": "<p>No board</p>"}
+                with self.assertRaisesMessage(ValidationError, "Put {% board %}"):
+                    form.clean_overlay_template()
+                form.cleaned_data = {"overlay_template": CUSTOM}
+                self.assertEqual(form.clean_overlay_template(), CUSTOM)
 
 
 class FrontDoorTests(ScoreboardFixture):

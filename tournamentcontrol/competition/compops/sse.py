@@ -230,8 +230,8 @@ def scoreboard_events(site):
         # A board is for anyone to see. The scorer's page says that it is
         # one, and is sent its own copy, with the buttons.
         signals = read_signals(request) or {}
-        scorer = signals.get("board") == "scorer"
-        if scorer:
+        board = signals.get("board", "display")
+        if board == "scorer":
             user = await request.auser()
             if not user.is_authenticated:
                 return redirect_to_login(request.get_full_path())
@@ -239,7 +239,7 @@ def scoreboard_events(site):
                 return HttpResponseForbidden()
 
         def snapshot():
-            return site.scoreboard_fragments(request, season, ground, scorer)
+            return site.scoreboard_fragments(request, season, ground, board)
 
         def on_event(event):
             # Every ground of the season shares the channel. A score is one
