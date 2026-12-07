@@ -252,6 +252,11 @@ The code is the first of these that is set:
 The code is a label for the board, not a key for a flag or a club.
 A template that shows something for the club, such as a flag, reads `team.club.abbreviation` itself.
 
+To put an animated background behind every board, set `COMPOPS_SCOREBOARD_BACKGROUND` to a background theme, such as `"green-gold"` (see [Backgrounds](backgrounds.md) for the themes and how to add one).
+The board puts the theme's colour, then its image, on the page's `<body>`, outside the `board` partial, so a live update never starts the animation again.
+The overlay never shows it.
+The project's URLconf must include `touchtechnology.common.urls`, which serves the image; without it, or with a theme that can't be drawn, the board logs a warning and shows no background.
+
 A project can also replace the whole page for every board of the site: put its own `tournamentcontrol/competition/compops/scoreboard.html` ahead of this one on the template path.
 That template must keep the `board` partial, and inside it the ids and the data attributes of `#sb-clock`.
 
@@ -334,7 +339,7 @@ A template written in the admin is given less than a template of the project's, 
 
 - It has Django's own tags and filters and `{% board %}`.
   It cannot `{% load %}` a tag library, or include or extend another template.
-- It is given plain values, never a model: `competition`, `season`, `venue` and `ground` (each a `title`, most a `slug`), `match` (`pk`, `time`, `label`, `round`, `division`, `stage`), `home` and `away` (`name`, `code`, `score`), `clock` (`periods`, `period_minutes`, `break_minutes`, `half_time_minutes`), `moment` (`kind`, `label`, `display`, `period`), `dots`, `scored` (`pk`, `side`, `number`, `name`, `time`, `seconds`; `None` until a scorer is named) and `variant` (`display` or `overlay`).
+- It is given plain values, never a model: `competition`, `season`, `venue` and `ground` (each a `title`, most a `slug`), `match` (`pk`, `time`, `label`, `round`, `division`, `stage`), `home` and `away` (`name`, `code`, `score`), `clock` (`periods`, `period_minutes`, `break_minutes`, `half_time_minutes`), `moment` (`kind`, `label`, `display`, `period`), `dots`, `scored` (`pk`, `side`, `number`, `name`, `time`, `seconds`; `None` until a scorer is named), `background` (`url` and `colour` of the project's background; `None` unless `COMPOPS_SCOREBOARD_BACKGROUND` is set) and `variant` (`display` or `overlay`).
   A model would let a template read anything it leads to, such as a season's YouTube secrets.
 
 Images are the designer's to host: a template names them by address, or draws them itself as the example does.
@@ -504,6 +509,7 @@ assign_perm("competition.stream_season", user, season)
 | `COMPOPS_EVENTS_KEEPALIVE` | `20` | seconds between SSE keep-alive comments |
 | `COMPOPS_SCOREBOARD_SYNC` | `10` | seconds between the times a scoreboard is told the server's time |
 | `COMPOPS_OVERLAY_SCORED_SECONDS` | `8` | seconds an overlay shows who scored across its bar |
+| `COMPOPS_SCOREBOARD_BACKGROUND` | `None` | a background theme to put behind every board (see Branding); `None` for none |
 | `COMPOPS_ACTIVITY_LENGTH` | `50` | events kept for the activity feed |
 
 ## Serving

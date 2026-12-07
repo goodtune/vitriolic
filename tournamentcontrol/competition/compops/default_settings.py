@@ -6,6 +6,7 @@ __all__ = (
     "EVENTS_KEEPALIVE",
     "EVENTS_OPTIONS",
     "OVERLAY_SCORED_SECONDS",
+    "SCOREBOARD_BACKGROUND",
     "SCOREBOARD_SYNC",
 )
 
@@ -23,3 +24,6 @@ EVENTS_KEEPALIVE = S("EVENTS_KEEPALIVE", 20)
 ACTIVITY_LENGTH = S("ACTIVITY_LENGTH", 50)
 SCOREBOARD_SYNC = S("SCOREBOARD_SYNC", 10)
 OVERLAY_SCORED_SECONDS = S("OVERLAY_SCORED_SECONDS", 8)
+# A background theme id (see touchtechnology.common.backgrounds) to put behind
+# every board, or None for none.
+SCOREBOARD_BACKGROUND = S("SCOREBOARD_BACKGROUND", None)

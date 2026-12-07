@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import Group
 from django.core.exceptions import ValidationError
+from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from freezegun import freeze_time
@@ -17,6 +18,10 @@ from guardian.shortcuts import assign_perm
 from test_plus import TestCase
 
 from touchtechnology.admin.tests.shells import by_shell
+from touchtechnology.common.backgrounds import (
+    background_revision,
+    get_background_palette,
+)
 from tournamentcontrol.competition.compops import events, scoreboard
 from tournamentcontrol.competition.compops.scoreboard import Clock, Moment
 from tournamentcontrol.competition.forms import (
@@ -1370,6 +1375,134 @@ class CustomTemplateTests(ScoreboardFixture):
         )
 
 
+#: What a template written in the admin makes of ``background``.
+BACKGROUND = (
+    "{% board %}{% if background is None %}[no background]"
+    "{% else %}[{{ background.url }}][{{ background.colour }}]{% endif %}"
+    "{% endboard %}"
+)
+
+
+@freeze_time("2026-10-08 19:05 +10:00")
+class BackgroundTests(ScoreboardFixture):
+    """The animated background a project may put behind its boards."""
+
+    def background_url(self):
+        palette = get_background_palette("green-gold")
+        return self.reverse(
+            "background",
+            theme="green-gold",
+            revision=background_revision(palette),
+        )
+
+    def write(self):
+        self.division.scoreboard_template = BACKGROUND
+        self.division.overlay_template = BACKGROUND
+        self.division.save()
+
+    def test_unset_leaves_board_and_overlay_as_they_were(self):
+        for name in ("compops:scoreboard", "compops:scoreboard-overlay"):
+            with self.subTest(name):
+                self.get(name, **self.kw)
+                self.assert_http_200_ok()
+                content = self.last_response.content.decode()
+                self.assertEqual(
+                    (content.count("_backgrounds"), content.count("style=")),
+                    (0, 0),
+                )
+
+    def test_unset_gives_admin_templates_no_background(self):
+        self.write()
+        for name in ("compops:scoreboard", "compops:scoreboard-overlay"):
+            with (
+                self.subTest(name),
+                self.assertNoLogs("tournamentcontrol.competition.compops.scoreboard"),
+            ):
+                self.get(name, **self.kw)
+                self.assertResponseContains("[no background]")
+
+    @override_settings(COMPOPS_SCOREBOARD_BACKGROUND="green-gold")
+    def test_set_puts_the_background_on_the_boards_body(self):
+        self.get("compops:scoreboard", **self.kw)
+        self.assert_http_200_ok()
+        self.assertIn(
+            f"style=\"background:#0a3920 url('{self.background_url()}') "
+            'center / cover no-repeat"',
+            self.last_response.content.decode(),
+        )
+
+    @override_settings(COMPOPS_SCOREBOARD_BACKGROUND="green-gold")
+    def test_set_leaves_the_overlay_without_a_background(self):
+        self.get("compops:scoreboard-overlay", **self.kw)
+        self.assert_http_200_ok()
+        content = self.last_response.content.decode()
+        self.assertEqual(
+            (content.count("_backgrounds"), content.count("style=")), (0, 0)
+        )
+
+    @override_settings(COMPOPS_SCOREBOARD_BACKGROUND="green-gold")
+    def test_set_leaves_the_live_update_without_a_background(self):
+        self.get("compops:scoreboard-board", **self.kw)
+        self.assertEqual(self.last_response.content.decode().count("_backgrounds"), 0)
+
+    @override_settings(COMPOPS_SCOREBOARD_BACKGROUND="green-gold")
+    def test_set_gives_admin_templates_its_address_and_colour(self):
+        self.write()
+        for name in ("compops:scoreboard", "compops:scoreboard-overlay"):
+            with self.subTest(name):
+                self.get(name, **self.kw)
+                self.assertResponseContains(f"[{self.background_url()}][#0a3920]")
+
+    @override_settings(
+        COMPOPS_SCOREBOARD_BACKGROUND="green-gold",
+        ROOT_URLCONF="tournamentcontrol.competition.tests.live_urls",
+    )
+    def test_project_without_the_route_still_draws_the_board(self):
+        self.write()
+        with self.assertLogs(
+            "tournamentcontrol.competition.compops.scoreboard", "WARNING"
+        ) as logs:
+            self.get("compops:scoreboard", **self.kw)
+        self.assert_http_200_ok()
+        self.assertResponseContains("[no background]")
+        self.assertEqual(
+            logs.output,
+            [
+                "WARNING:tournamentcontrol.competition.compops.scoreboard:"
+                "COMPOPS_SCOREBOARD_BACKGROUND is set, but the project's URLconf "
+                "has no 'background' route (include touchtechnology.common.urls)."
+            ],
+        )
+
+    @override_settings(
+        COMPOPS_SCOREBOARD_BACKGROUND="green-gold",
+        ROOT_URLCONF="tournamentcontrol.competition.tests.live_urls",
+    )
+    def test_usual_board_without_the_route_has_no_background(self):
+        with self.assertLogs("tournamentcontrol.competition.compops.scoreboard"):
+            self.get("compops:scoreboard", **self.kw)
+        self.assert_http_200_ok()
+        self.assertEqual(self.last_response.content.decode().count("style="), 0)
+
+    @override_settings(COMPOPS_SCOREBOARD_BACKGROUND="no-such-theme")
+    def test_unknown_theme_still_draws_the_board(self):
+        self.write()
+        with self.assertLogs(
+            "tournamentcontrol.competition.compops.scoreboard", "WARNING"
+        ) as logs:
+            self.get("compops:scoreboard", **self.kw)
+        self.assert_http_200_ok()
+        self.assertResponseContains("[no background]")
+        self.assertEqual(
+            logs.output,
+            [
+                "WARNING:tournamentcontrol.competition.compops.scoreboard:"
+                "COMPOPS_SCOREBOARD_BACKGROUND names a background theme that "
+                "cannot be drawn: No background theme 'no-such-theme'."
+            ],
+        )
+
+
 class TemplateCheckTests(TestCase):
     def test_template_must_draw_a_board_and_reach_for_nothing_else(self):
         cases = {
@@ -1403,6 +1536,27 @@ class TemplateCheckTests(TestCase):
 
     def test_example_in_the_docs_is_a_template_that_draws_a_board(self):
         self.assertEqual(scoreboard.check_template(EXAMPLE.read_text()), None)
+
+    def test_example_in_the_docs_shows_the_background_or_its_own_picture(self):
+        source = EXAMPLE.read_text()
+        background = {
+            "url": "/_backgrounds/green-gold.0123abcd.svg",
+            "colour": "#0a3920",
+        }
+        drawn = [
+            scoreboard.render_custom(source, {**scoreboard.SAMPLE, "background": b})
+            for b in (background, None)
+        ]
+        self.assertEqual(
+            [
+                (
+                    page.count('background:#0a3920 url("/_backgrounds/green-gold.'),
+                    page.count('background:#17602f url("data:image/svg+xml,'),
+                )
+                for page in drawn
+            ],
+            [(1, 0), (0, 1)],
+        )
 
     def test_example_overlay_in_the_docs_is_a_template_that_draws_its_boards(self):
         self.assertEqual(

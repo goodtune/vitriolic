@@ -16,21 +16,28 @@ import dataclasses
 import datetime
 import hashlib
 import json
+import logging
 import re
 
 from django.db import transaction
+from django.http import Http404
 from django.template import Context, Engine, TemplateDoesNotExist, TemplateSyntaxError
 from django.templatetags.static import static
+from django.urls import NoReverseMatch
 from django.utils import timezone
 from django.utils.html import format_html
 from django.utils.translation import gettext as _
 
+from touchtechnology.common.backgrounds import background_colour, background_url
 from tournamentcontrol.competition.compops import queries
 from tournamentcontrol.competition.compops.board_tag import RENDERED
 from tournamentcontrol.competition.compops.default_settings import (
     OVERLAY_SCORED_SECONDS,
+    SCOREBOARD_BACKGROUND,
 )
 from tournamentcontrol.competition.models import Match, MatchEvent
+
+logger = logging.getLogger(__name__)
 
 #: The channel of a season's bus that its scoreboards listen to. A tap of a
 #: scorer's button is news to a board, and noise in the ops desk's activity.
@@ -497,6 +504,34 @@ ENGINE = Engine(
 SCOPES = ("stage", "division", "season", "competition")
 
 
+def background():
+    """
+    The background to put behind the boards, as ``{"url": ..., "colour": ...}``,
+    or ``None`` when ``COMPOPS_SCOREBOARD_BACKGROUND`` is not set. A project
+    whose URLconf cannot serve the background, or a theme that cannot be
+    drawn, is logged and leaves the boards without one: a screen at a ground
+    must show the score whatever is wrong with its decoration.
+    """
+    # The setting is a lazy proxy, never ``None`` itself: test its truth.
+    if not SCOREBOARD_BACKGROUND:
+        return None
+    theme = str(SCOREBOARD_BACKGROUND)
+    try:
+        return {"url": background_url(theme), "colour": background_colour(theme)}
+    except NoReverseMatch:
+        logger.warning(
+            "COMPOPS_SCOREBOARD_BACKGROUND is set, but the project's URLconf has "
+            "no 'background' route (include touchtechnology.common.urls)."
+        )
+    except Http404 as exc:
+        logger.warning(
+            "COMPOPS_SCOREBOARD_BACKGROUND names a background theme that cannot "
+            "be drawn: %s",
+            exc,
+        )
+    return None
+
+
 def template_for(season, match=None, variant="display"):
     """
     The template written in the admin that applies, as ``(key, source)``:
@@ -551,6 +586,7 @@ def plain_context(context):
         "scored": context["scored"],
         "board_url": context["board_url"],
         "events_url": context["events_url"],
+        "background": context["background"],
     }
     if match is not None:
         kick_off = timezone.localtime(match.datetime, context["tzinfo"])
@@ -661,6 +697,7 @@ SAMPLE = {
     "styles": "",
     "board_url": "",
     "events_url": "",
+    "background": None,
 }
 
 
