@@ -2581,7 +2581,21 @@ class UndecidedTeam(AdminUrlMixin, models.Model):
         # verbose_name = 'team'
 
     def __str__(self):
-        return self.title
+        try:
+            return self.title
+        except Exception:
+            # Fallback for any exception in title property
+            if self.label:
+                return self.label
+            if self.formula:
+                return self.formula
+            return "Undecided team"
+
+    def __repr__(self):
+        try:
+            return f"<UndecidedTeam: {self.title}>"
+        except Exception:
+            return f"<UndecidedTeam: pk={self.pk}>"
 
     def _get_admin_namespace(self):
         return "admin:fixja:competition:season:division:stage:undecidedteam"
@@ -2602,9 +2616,8 @@ class UndecidedTeam(AdminUrlMixin, models.Model):
                 __, group, __ = stage_group_position(self.stage, self.formula)
                 if group is not None:
                     return group.teams
-            except IndexError:
-                # The formula names a stage or pool that does not exist (such
-                # as the stage before the first), fall back to division teams
+            except Exception:
+                # Catch all exceptions, fall back to division teams
                 pass
         return self.stage.division.teams
 
@@ -2626,10 +2639,12 @@ class UndecidedTeam(AdminUrlMixin, models.Model):
             }
 
             return stage_group_position_tpl.render(c).strip()
-        except IndexError:
-            # The formula names a stage or pool that does not exist (such as
-            # the stage before the first), return the formula itself
-            return self.formula
+        except Exception:
+            # Catch all exceptions (IndexError, ValueError, etc.)
+            # Return formula as fallback, or a generic string
+            if self.formula:
+                return self.formula
+            return "Undecided team"
 
     @property
     def matches(self):
