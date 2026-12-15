@@ -11,7 +11,9 @@ the only error the undecided-team form shows (#506).
 """
 
 import datetime
+from unittest.mock import PropertyMock, patch
 
+from django.test import SimpleTestCase
 from test_plus import TestCase
 
 from touchtechnology.admin.tests.shells import IconMixin, per_shell
@@ -26,8 +28,31 @@ from tournamentcontrol.competition.forms import (
     DrawGenerationForm,
     UndecidedTeamForm,
 )
-from tournamentcontrol.competition.models import UndecidedTeam
+from tournamentcontrol.competition.models import Stage, UndecidedTeam
 from tournamentcontrol.competition.tests import factories
+
+
+class UndecidedTeamDisplayTests(SimpleTestCase):
+    def test_placeholder_without_formula_displays_without_logging(self):
+        for label, expected in (("", "Undecided team"), ("Host", "Host")):
+            with self.subTest(label=label):
+                team = UndecidedTeam(label=label)
+                with self.assertNoLogs("tournamentcontrol.competition", level="DEBUG"):
+                    self.assertEqual(str(team), expected)
+                    self.assertEqual(repr(team), f"<UndecidedTeam: {expected}>")
+
+    def test_unavailable_stage_displays_formula_without_logging(self):
+        team = UndecidedTeam(stage=Stage(title="Pool"), formula="P1")
+        with patch.object(
+            Stage, "_title_comes_after", new_callable=PropertyMock, return_value=None
+        ):
+            with self.assertNoLogs("tournamentcontrol.competition", level="DEBUG"):
+                self.assertEqual(str(team), "P1")
+                self.assertEqual(repr(team), "<UndecidedTeam: P1>")
+            with self.assertLogs(
+                "tournamentcontrol.competition.utils", level="WARNING"
+            ):
+                self.assertEqual(team.title, "P1")
 
 
 class FirstStageMixin:
@@ -406,6 +431,14 @@ class FirstStagePositionAdminTests(IconMixin, FirstStageMixin, TestCase):
     def post_undecided_team(self, stage, formula):
         url = UndecidedTeam(stage=stage).url_names["add"]
         self.post(url.url_name, *url.args, data={"formula": formula, "label": ""})
+
+    def test_can_open_add_undecided_team_with_existing_labelled_placeholder(self):
+        factories.UndecidedTeamFactory.create(
+            stage=self.finals, label="Host", formula=""
+        )
+        url = UndecidedTeam(stage=self.finals).url_names["add"]
+        self.get_check_200(url.url_name, *url.args)
+        self.assertEqual(self.get_context("form").instance.stage, self.finals)
 
     def test_undecided_team_position_on_the_first_stage_is_refused(self):
         for formula in ("P1", "G1P2"):

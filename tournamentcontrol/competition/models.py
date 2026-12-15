@@ -2581,21 +2581,14 @@ class UndecidedTeam(AdminUrlMixin, models.Model):
         # verbose_name = 'team'
 
     def __str__(self):
-        try:
-            return self.title
-        except Exception:
-            # Fallback for any exception in title property
-            if self.label:
-                return self.label
-            if self.formula:
-                return self.formula
-            return "Undecided team"
+        if not self.formula:
+            return self.label or gettext("Undecided team")
 
-    def __repr__(self):
+        # Log handlers can render this object while reporting another error.
         try:
-            return f"<UndecidedTeam: {self.title}>"
-        except Exception:
-            return f"<UndecidedTeam: pk={self.pk}>"
+            return self._formula_title(log=False)
+        except (IndexError, ValueError):
+            return self.formula
 
     def _get_admin_namespace(self):
         return "admin:fixja:competition:season:division:stage:undecidedteam"
@@ -2616,8 +2609,9 @@ class UndecidedTeam(AdminUrlMixin, models.Model):
                 __, group, __ = stage_group_position(self.stage, self.formula)
                 if group is not None:
                     return group.teams
-            except Exception:
-                # Catch all exceptions, fall back to division teams
+            except IndexError:
+                # The formula names a stage or pool that does not exist (such
+                # as the stage before the first), fall back to division teams
                 pass
         return self.stage.division.teams
 
@@ -2627,24 +2621,23 @@ class UndecidedTeam(AdminUrlMixin, models.Model):
             return self.label
 
         try:
-            stage, group, position = stage_group_position(
-                self.stage, self.formula, naming=True
-            )
+            return self._formula_title()
+        except IndexError:
+            # The formula names a stage or pool that does not exist (such
+            # as the stage before the first), return the formula itself.
+            return self.formula
 
-            c = {
-                "stage": stage,
-                "group": group,
-                "position": position,
-                "preceeds_count": stage.preceeds.count() if stage else 0,
-            }
-
-            return stage_group_position_tpl.render(c).strip()
-        except Exception:
-            # Catch all exceptions (IndexError, ValueError, etc.)
-            # Return formula as fallback, or a generic string
-            if self.formula:
-                return self.formula
-            return "Undecided team"
+    def _formula_title(self, *, log=True):
+        stage, group, position = stage_group_position(
+            self.stage, self.formula, naming=True, log=log
+        )
+        context = {
+            "stage": stage,
+            "group": group,
+            "position": position,
+            "preceeds_count": stage.preceeds.count() if stage else 0,
+        }
+        return stage_group_position_tpl.render(context).strip()
 
     @property
     def matches(self):
