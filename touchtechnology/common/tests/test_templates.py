@@ -4,6 +4,8 @@ from importlib import import_module, metadata
 from unittest.mock import patch
 
 import django
+from django.contrib.auth.models import Group
+from django.contrib.contenttypes.models import ContentType
 from django.template import Context, Template, engines
 from django.template.engine import Engine
 from django.test.utils import override_settings
@@ -129,6 +131,35 @@ class NavigationTest(TestCase):
         template = Template("{% load common %}{% navigation %}")
         with self.assertNumQueries(1):
             template.render(Context())
+
+    def test_an_item_is_classed_by_its_object_type_without_loading_it(self):
+        # A menu item with an object names that object's type in its class,
+        # read from the content type and not by loading the object.
+        group = Group.objects.create(name="Committee")
+        self.contact.object = group
+        self.contact.save()
+        # Django keeps content types for the life of the process; warm it
+        # as a running site would have.
+        ContentType.objects.get_for_model(Group)
+        template = Template("{% load common %}{% navigation %}")
+        with self.assertNumQueries(1):
+            value = template.render(Context())
+        self.assertHTMLEqual(
+            value,
+            f"""
+            <ul class="navigation">
+                <li class="root first NoneType" id="node{self.home.pk}">
+                    <a href="/">Home Page</a>
+                </li>
+                <li class=" has_children NoneType" id="node{self.about.pk}">
+                    <a href="/about/">About Us</a>
+                </li>
+                <li class=" last group" id="node{self.contact.pk}">
+                    <a href="/contact/">Contact Us</a>
+                </li>
+            </ul>
+            """,
+        )
 
     @patch("touchtechnology.common.templatetags.common.sentry_sdk")
     def test_sentry_sdk_2_span(self, sentry_sdk):

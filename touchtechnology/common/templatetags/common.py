@@ -15,6 +15,7 @@ except ImportError:
     sentry_sdk = None
 
 from django.conf import settings
+from django.contrib.contenttypes.models import ContentType
 from django.contrib.staticfiles import finders
 from django.db.models import Exists, Model, OuterRef, Q
 from django.db.models.query import QuerySet
@@ -474,6 +475,25 @@ def get_type(obj):
         return obj._meta.verbose_name
     else:
         return obj.__class__.__name__
+
+
+@register.filter("node_type")
+def get_node_type(node):
+    """
+    The ``type`` of a sitemap node's object, read from the node's content
+    type rather than the object itself.
+
+    ``{{ node.object|type }}`` loads every node's object, one query each, only
+    to name its model; a menu runs it for every item it shows. The content type
+    comes from Django's per-process cache, so this makes no query. A node
+    without an object gives "NoneType", as ``type`` does for ``None``.
+    """
+    if node.content_type_id is None or node.object_id is None:
+        return get_type(None)
+    model = ContentType.objects.get_for_id(node.content_type_id).model_class()
+    if model is None:
+        return get_type(None)
+    return model._meta.verbose_name
 
 
 @register.filter("types")
