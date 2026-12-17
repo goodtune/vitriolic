@@ -89,6 +89,19 @@ class UndecidedTeamDisplayTests(SimpleTestCase):
                 handler.handle(record)
         self.assertEqual(rendered, ["could not resolve P1"])
 
+    def test_placeholder_without_stage_displays_formula_without_logging(self):
+        # An unsaved placeholder may not have its stage (or division) yet;
+        # rendering it must still neither raise nor log (#739).
+        team = UndecidedTeam(formula="P1")
+        with self.assertNoLogs("tournamentcontrol.competition", level="DEBUG"):
+            self.assertEqual(str(team), "P1")
+            self.assertEqual(repr(team), "<UndecidedTeam: P1>")
+
+    def test_invalid_formula_title_is_formula(self):
+        team = UndecidedTeam(stage=Stage(title="Pool"), formula="bogus")
+        with self.assertLogs("tournamentcontrol.competition.utils", level="ERROR"):
+            self.assertEqual(team.title, "bogus")
+
 
 class FirstStageMixin:
     """
