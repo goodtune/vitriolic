@@ -2584,10 +2584,12 @@ class UndecidedTeam(AdminUrlMixin, models.Model):
         if not self.formula:
             return self.label or gettext("Undecided team")
 
-        # Log handlers can render this object while reporting another error.
+        # Log handlers can render this object while reporting another error,
+        # so this must neither log nor raise, whatever is missing (stage,
+        # division) or malformed (formula).
         try:
             return self._formula_title(log=False)
-        except (IndexError, ValueError):
+        except Exception:
             return self.formula
 
     def _get_admin_namespace(self):
@@ -2609,9 +2611,10 @@ class UndecidedTeam(AdminUrlMixin, models.Model):
                 __, group, __ = stage_group_position(self.stage, self.formula)
                 if group is not None:
                     return group.teams
-            except IndexError:
-                # The formula names a stage or pool that does not exist (such
-                # as the stage before the first), fall back to division teams
+            except (IndexError, ValueError):
+                # The formula is invalid, or names a stage or pool that does
+                # not exist (such as the stage before the first), fall back
+                # to division teams
                 pass
         return self.stage.division.teams
 
@@ -2622,9 +2625,10 @@ class UndecidedTeam(AdminUrlMixin, models.Model):
 
         try:
             return self._formula_title()
-        except IndexError:
-            # The formula names a stage or pool that does not exist (such
-            # as the stage before the first), return the formula itself.
+        except (IndexError, ValueError):
+            # The formula is invalid, or names a stage or pool that does not
+            # exist (such as the stage before the first), return the formula
+            # itself.
             return self.formula
 
     def _formula_title(self, *, log=True):
