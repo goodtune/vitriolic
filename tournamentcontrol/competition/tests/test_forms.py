@@ -166,6 +166,18 @@ class TeamFormTests(TestCase):
         self.assertFormError(form, "title", [])
         self.assertQuerySetEqual(Team.objects.all(), [form.save()])
 
+    def test_abbreviation_is_saved(self):
+        "The scoreboard abbreviation is saved, upper case."
+        form = TeamForm(
+            division=self.division,
+            instance=self.new_team,
+            data={"club": self.clubs[0].pk, "abbreviation": "auw"},
+        )
+        form.save()
+        self.assertEqual(
+            list(Team.objects.values_list("abbreviation", flat=True)), ["AUW"]
+        )
+
     def test_drawformat_invalid(self):
         "When the draw format is invalid, an error is raised."
         form = DrawFormatForm(

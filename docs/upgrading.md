@@ -297,3 +297,19 @@ So `version` always returned the name of the application and nothing more, and l
 When the tag had no component, it raised `AttributeError`. No template in this library used them.
 
 To show the installed version, use the `{% version %}` tag from the `common` library, for example `{% version "vitriolic" %}`, or call `importlib.metadata.version("vitriolic")` in Python.
+
+## Hidden seasons and divisions answer 404
+
+A disabled competition or season, and a draft division, now answer 404 by their address, on every public page and `.ics` feed.
+Before, only the lists left them out.
+Superusers, and staff who may change seasons or divisions, see them as a preview, sent with `Cache-Control: private`.
+Templates need no change.
+See [What the public site shows](visibility.md).
+
+## The REST API and the MCP tools leave out hidden seasons and divisions
+
+REST API v1 no longer serves a disabled competition, a disabled season or a draft division, nor what is in them: its lists leave them out and their addresses answer 404.
+The public MCP tools no longer tell of them either; before, a superuser saw draft divisions there, and nobody saw disabled seasons.
+Superusers, and staff who may change seasons or divisions, see what they may preview, as on the public site.
+A reader of the API that relied on seeing them, such as an app that shows draws before they are published, gets less data and no error.
+See [What the public site shows](visibility.md).

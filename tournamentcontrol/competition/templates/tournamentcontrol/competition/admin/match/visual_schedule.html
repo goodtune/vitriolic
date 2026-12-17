@@ -105,9 +105,7 @@
                                 {% if match.label %}
                                     {% trans match.label %}
                                 {% else %}
-                                    {% if not match.is_final %}
-                                        {% with num=match.round %}Round {{ num }}{% endwith %}
-                                    {% endif %}
+                                    {% with num=match.round %}Round {{ num }}{% endwith %}
                                 {% endif %}
                             </div>
                         </div>
@@ -224,7 +222,6 @@ function visualSchedule() {
                 scheduled: {{ form.instance.time|yesno:"true,false" }},
                 label: '{{ form.instance.label|default:""|escapejs }}',
                 round: {{ form.instance.round|default_if_none:"null" }},
-                is_final: {{ form.instance.is_final|yesno:"true,false" }},
                 division_order: {{ form.instance.stage.division.order }},
                 division_title: '{{ form.instance.stage.division.abbreviation|default:form.instance.stage.division.title|escapejs }}',
                 division_color: '{{ form.instance.stage.division.get_color }}',
@@ -270,10 +267,8 @@ function visualSchedule() {
         getMatchLabel(match) {
             if (match.label) {
                 return match.label;
-            } else if (!match.is_final) {
-                return `Round ${match.round}`;
             }
-            return '';
+            return `Round ${match.round}`;
         },
 
         toggleSection(section) {

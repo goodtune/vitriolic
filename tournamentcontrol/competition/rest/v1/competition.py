@@ -1,9 +1,11 @@
+from django.db.models import Prefetch
 from rest_framework import serializers
 from rest_framework_nested.serializers import NestedHyperlinkedModelSerializer
 
 from tournamentcontrol.competition import models
+from tournamentcontrol.competition.query import season_visible_q
 
-from .viewsets import SlugViewSet
+from .viewsets import VisibleViewSet
 
 
 class ListSeasonSerializer(NestedHyperlinkedModelSerializer):
@@ -36,7 +38,15 @@ class CompetitionSerializer(ListCompetitionSerializer):
         fields = ("title", "slug", "url", "seasons")
 
 
-class CompetitionViewSet(SlugViewSet):
-    queryset = models.Competition.objects.all()
+class CompetitionViewSet(VisibleViewSet):
+    queryset = models.Competition.objects.public()
     serializer_class = CompetitionSerializer
     list_serializer_class = ListCompetitionSerializer
+
+    def get_queryset(self):
+        seasons = models.Season.objects.filter(season_visible_q(self.request.user))
+        return (
+            super()
+            .get_queryset()
+            .prefetch_related(Prefetch("seasons", queryset=seasons))
+        )

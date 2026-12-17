@@ -1,0 +1,69 @@
+{% extends "tournamentcontrol/competition/compops/base.html" %}
+{% load static tz %}
+{% comment %}
+The overlay of a ground: a 1920x1080 frame to lay over its live stream, with
+nothing behind it. A browser source of any 16:9 size shows the same frame.
+
+To brand it, override the small templates it includes, in compops/overlay/:
+_logo_left.html and _logo_right.html (the top corners), _watermark_left.html
+and _watermark_right.html (the bottom corners), _title.html (the event, above
+the score bar) and _style.html (colours and fonts). A team's logo is
+compops/scoreboard/_logo.html, as on the board. Leave this template as it is:
+the live updates replace the board partial, the clock is counted by
+scoreboard.js from the data attributes of #sb-clock, and scoreboard.js sweeps
+the contents of #sb-scored across #sb-flash when a newer score names its
+scorer.
+{% endcomment %}
+{% block title %}Overlay · {{ ground.title }}{% endblock %}
+{% block extracss %}<link rel="stylesheet" href="{% static 'tournamentcontrol/competition/compops/overlay.css' %}">{% include "tournamentcontrol/competition/compops/overlay/_style.html" %}{% endblock %}
+{% block body_attrs %}class="overlay" data-signals__ifmissing="{board: 'overlay'}" data-indicator="connected" data-effect="@get('{{ events_url }}', {retryMaxCount: 1000})"{% endblock %}
+{% block body %}{% timezone tzinfo %}
+<div class="ov-frame">
+	<div class="ov-corner ov-top ov-left">{% include "tournamentcontrol/competition/compops/overlay/_logo_left.html" %}</div>
+	<div class="ov-corner ov-top ov-right">{% include "tournamentcontrol/competition/compops/overlay/_logo_right.html" %}</div>
+	<div class="ov-corner ov-bottom ov-left">{% include "tournamentcontrol/competition/compops/overlay/_watermark_left.html" %}</div>
+	<div class="ov-corner ov-bottom ov-right">{% include "tournamentcontrol/competition/compops/overlay/_watermark_right.html" %}</div>
+	{% partialdef overlay inline %}
+	{# Asked for again every 20 seconds, so the bar moves to the next match by itself. #}
+	<div id="board" class="ov-board" data-template="{{ template_key }}" data-on-interval__duration.20s="@get('{{ board_url }}')">
+		{% if match %}
+			<div class="ov-title" id="ov-title">{% include "tournamentcontrol/competition/compops/overlay/_title.html" %}</div>
+			<div class="ov-bar">
+				<div class="ov-side ov-home">
+					<div class="ov-logo" id="sb-home-logo">{% include "tournamentcontrol/competition/compops/scoreboard/_logo.html" with team=match.home_team code=home.code %}</div>
+					<div class="ov-name" id="sb-home-name">{{ home.name }}</div>
+				</div>
+				<div class="ov-score" id="sb-home-score">{{ home.score }}</div>
+				{% if clock %}
+					<div id="sb-clock" class="ov-clock {{ moment.kind }}" data-match="{{ match.pk }}" data-now="{{ now_ms }}" data-start="{{ clock.start_ms|default_if_none:'' }}" data-periods="{{ clock.periods }}" data-period="{{ clock.period }}" data-pause="{{ clock.pause }}" data-names="{{ clock.names_json }}" data-phases="{{ clock.phases_json }}">
+						<div class="ov-time" id="sb-time">{{ moment.display }}</div>
+					</div>
+				{% else %}
+					<div class="ov-clock ov-kickoff">{{ match.time|time:"H:i" }}</div>
+				{% endif %}
+				<div class="ov-score" id="sb-away-score">{{ away.score }}</div>
+				<div class="ov-side ov-away">
+					<div class="ov-name" id="sb-away-name">{{ away.name }}</div>
+					<div class="ov-logo" id="sb-away-logo">{% include "tournamentcontrol/competition/compops/scoreboard/_logo.html" with team=match.away_team code=away.code %}</div>
+				</div>
+				{# Who scored, swept across the bar for a few seconds when a scorer is named (scoreboard.js). The updates leave it alone while it shows. #}
+				<div class="ov-flash" id="sb-flash" data-ignore-morph aria-live="polite"></div>
+			</div>
+			{% if scored %}
+				<div id="sb-scored" hidden data-event="{{ scored.pk }}" data-side="{{ scored.side }}" data-seconds="{{ scored.seconds }}">
+					{% if scored.time %}<span class="ov-flash-time">{{ scored.time }}</span>{% endif %}
+					{% if scored.number is not None %}<span class="ov-flash-number">{{ scored.number }}</span>{% endif %}
+					<span class="ov-flash-name">{{ scored.name }}</span>
+					<span class="ov-flash-team">{% if scored.side == "home" %}{{ home.name }}{% else %}{{ away.name }}{% endif %}</span>
+				</div>
+			{% endif %}
+			<div class="ov-meta" id="sb-meta">
+				<span class="ov-division">{{ match.stage.division.title }}</span>
+				{% if clock %}<span class="ov-phase" id="sb-label">{{ moment.label }}</span>{% endif %}
+			</div>
+		{% endif %}
+	</div>
+	{% endpartialdef %}
+</div>
+{% endtimezone %}{% endblock %}
+{% block extrajs %}<script src="{% static 'tournamentcontrol/competition/compops/scoreboard.js' %}"></script>{% endblock %}

@@ -30,6 +30,16 @@ This is a Django-based repository providing reusable applications for sporting c
 - **E2E in CI**: runs on pushes to `main`, and on a pull request only while it carries the `e2e` label; add the label for changes a browser would notice
 - **Execution**: Run via `tox` for full suite or specific environments
 
+### Pictures in pull requests
+
+- The E2E workflow posts only the screenshots the pull request description names in a hidden line: `<!-- screenshots: name, explorer:name -->`.
+  A name is the file name without `.png`; a shell prefix posts it from that shell only.
+  Find names in the test code or the E2E job summary, and re-run the job after editing the line.
+- Show a new view or page, and the admin pages of a new model: add or extend an E2E test, add the `e2e` label and name its screenshot.
+- Show a visible change with the few screenshots that tell the story, usually one to five, at most 10 a shell.
+- Show nothing for a change with no visual effect: write no selection line.
+- If a change cannot be explained in plain English in under 200 words, add a Mermaid diagram to the description and keep the words to 200 at most.
+
 ### Running tests
 
 - Run `tox -l` to list the environments.

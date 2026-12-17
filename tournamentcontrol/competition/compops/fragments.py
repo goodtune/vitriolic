@@ -39,6 +39,7 @@ PAGES = {
         "booth",
     ),
     "board": "scoreboard",
+    "overlay": "overlay",
     "scorer": "scorer",
 }
 

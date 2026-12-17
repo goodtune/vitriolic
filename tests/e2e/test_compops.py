@@ -18,6 +18,8 @@ from googleapiclient.errors import HttpError
 from guardian.shortcuts import assign_perm
 from playwright.sync_api import expect
 
+from touchtechnology.common.models import SitemapNode
+from touchtechnology.content.models import Placeholder
 from tournamentcontrol.competition.compops import events, streams
 from tournamentcontrol.competition.compops.scoreboard import Clock
 from tournamentcontrol.competition.compops.sites import CompOpsSite
@@ -692,6 +694,133 @@ def test_scoreboard_follows_the_scorer_and_counts_its_own_clock(
     page.screenshot(path=str(screenshot_dir / "compops_scoreboard_break.png"))
 
 
+def test_scoreboard_clock_runs_smoothly_through_updates_and_time_syncs(
+    page, asgi_live_server, tournament
+):
+    match = tournament["match"]
+    division = match.stage.division
+    Division.objects.filter(pk=division.pk).update(period_minutes=25, break_minutes=5)
+    # Half a minute of the first period is left: the clock shows tenths.
+    Match.objects.filter(pk=match.pk).update(
+        clock_started_at=timezone.now() - datetime.timedelta(seconds=1470)
+    )
+    names = {"competition": "pacific-cup", "season": "pc26", "ground": "field-1"}
+    events_path = reverse("compops:scoreboard-events", kwargs=names)
+    streams_opened = []
+    page.on(
+        "request",
+        lambda request: (
+            streams_opened.append(request.url)
+            if urlsplit(request.url).path == events_path
+            else None
+        ),
+    )
+    page.goto(asgi_live_server.url + reverse("compops:scoreboard", kwargs=names))
+    time = page.locator("#sb-time")
+    expect(time).to_have_text(re.compile(r"^[12]\d\.\d$"))
+
+    # A live update brings the board as the server drew it a moment ago,
+    # with an older time on its clock. The page never paints that time: the
+    # clock is counted again before the next frame.
+    painted = page.evaluate(
+        """async () => {
+            const time = document.getElementById("sb-time");
+            time.textContent = "59.9";
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+            return time.textContent;
+        }"""
+    )
+    assert re.fullmatch(r"[12]\d\.\d", painted), painted
+
+    # The server's time arrives a little sooner or later each time it is
+    # sent. The clock takes the correction up gradually: it does not jump.
+    stepped = page.evaluate(
+        """() => {
+            const board = window.compopsScoreboard;
+            const before = board.now();
+            board.sync(before + 400);
+            return board.now() - before;
+        }"""
+    )
+    assert 0 <= stepped < 50, stepped
+    # A clock that is far out is put right at once.
+    stepped = page.evaluate(
+        """() => {
+            const board = window.compopsScoreboard;
+            const before = board.now();
+            board.sync(before + 60000);
+            return board.now() - before;
+        }"""
+    )
+    assert 59000 < stepped < 61000, stepped
+
+    # The page opened its event stream once.
+    assert len(streams_opened) == 1, streams_opened
+
+
+def test_scoreboard_background_stays_put_through_live_updates(
+    browser,
+    settings,
+    login,
+    asgi_live_server,
+    tournament,
+    django_user_model,
+    screenshot_dir,
+):
+    season = tournament["season"]
+    settings.COMPOPS_SCOREBOARD_BACKGROUND = "green-gold"
+    names = {"competition": "pacific-cup", "season": "pc26", "ground": "field-1"}
+    base = asgi_live_server.url
+    scorer = django_user_model.objects.create_user(
+        username="scorer", password="password"
+    )
+    assign_perm("competition.score_season", scorer, season)
+
+    screen = browser.new_context(viewport={"width": 1920, "height": 1080})
+    phone = browser.new_context(viewport={"width": 390, "height": 844})
+    try:
+        page = screen.new_page()
+        page.goto(base + reverse("compops:scoreboard", kwargs=names))
+        expect(page.locator("#sb-home-score")).to_have_text("0")
+        image = page.evaluate("getComputedStyle(document.body).backgroundImage")
+        assert re.fullmatch(r'url\(".*/_backgrounds/green-gold\.\w{8}\.svg"\)', image)
+        assert page.evaluate("getComputedStyle(document.body).backgroundColor") == (
+            "rgb(10, 57, 32)"
+        )
+        # Mark the body: a page that replaced it would lose the mark.
+        page.evaluate("document.body.dataset.mark = 'kept'")
+
+        scoring = phone.new_page()
+        login(scoring, base, "scorer")
+        scoring.goto(base + reverse("compops:scorer", kwargs=names))
+        scoring.get_by_role("button", name="Add one to Australia").click()
+        expect(scoring.locator("#sc-home-score")).to_have_text("1")
+
+        # The score is updated, and the body and its background are untouched.
+        expect(page.locator("#sb-home-score")).to_have_text("1")
+        assert page.evaluate("document.body.dataset.mark") == "kept"
+        assert page.evaluate("getComputedStyle(document.body).backgroundImage") == image
+        page.screenshot(
+            path=str(screenshot_dir / "compops_scoreboard_background_16x9.png")
+        )
+        page.set_viewport_size({"width": 1080, "height": 1920})
+        expect(page.locator("#sb-home-score")).to_have_text("1")
+        page.screenshot(
+            path=str(screenshot_dir / "compops_scoreboard_background_9x16.png")
+        )
+
+        # The overlay, laid over a live stream, has nothing behind it.
+        page.set_viewport_size({"width": 1920, "height": 1080})
+        page.goto(base + reverse("compops:scoreboard-overlay", kwargs=names))
+        expect(page.locator("#sb-home-score")).to_have_text("1")
+        assert page.evaluate("getComputedStyle(document.body).backgroundImage") == (
+            "none"
+        )
+    finally:
+        phone.close()
+        screen.close()
+
+
 def test_scoreboard_drawn_by_a_template_written_in_the_admin(
     page,
     browser,
@@ -763,12 +892,273 @@ def test_scoreboard_drawn_by_a_template_written_in_the_admin(
         assert opacity >= 0.5 and border >= 1, (colour, border)
     page.screenshot(path=str(screenshot_dir / "compops_scoreboard_custom_template.png"))
 
+    # The board's template is not the overlay's: the overlay keeps the usual frame.
     page.goto(base + reverse("compops:scoreboard-overlay", kwargs=names))
+    expect(page.locator("#board")).to_have_attribute("data-template", "default")
     expect(page.locator("#sb-home-score")).to_have_text("2")
-    page.screenshot(
-        path=str(screenshot_dir / "compops_scoreboard_custom_overlay.png"),
-        omit_background=True,
+
+
+def test_overlay_is_a_frame_that_follows_the_scorer_and_its_own_template(
+    browser,
+    settings,
+    login,
+    asgi_live_server,
+    tournament,
+    django_user_model,
+    screenshot_dir,
+):
+    season = tournament["season"]
+    match = tournament["match"]
+    division = match.stage.division
+    Division.objects.filter(pk=division.pk).update(period_minutes=25, break_minutes=5)
+    names = {"competition": "pacific-cup", "season": "pc26", "ground": "field-1"}
+    base = asgi_live_server.url
+    example = Path(__file__).parents[2] / "docs" / "examples" / "overlay-broadcast.html"
+    settings.COMPOPS_OVERLAY_SCORED_SECONDS = 2
+
+    # A browser source of a live stream: 1920x1080, with nothing behind the page.
+    stream = browser.new_context(viewport={"width": 1920, "height": 1080})
+    page = stream.new_page()
+    try:
+        page.goto(base + reverse("compops:scoreboard-overlay", kwargs=names))
+        frame = page.locator(".ov-frame").bounding_box()
+        assert (frame["x"], frame["y"], frame["width"], frame["height"]) == (
+            0,
+            0,
+            1920,
+            1080,
+        )
+        assert page.evaluate("getComputedStyle(document.body).backgroundColor") == (
+            "rgba(0, 0, 0, 0)"
+        )
+        expect(page.locator("#ov-title")).to_have_text(
+            f"{season.competition.title} · {season.title}"
+        )
+        expect(page.locator("#sb-home-name")).to_have_text("Australia")
+        expect(page.locator("#sb-away-name")).to_have_text("New Zealand")
+        expect(page.locator("#sb-label")).to_have_text("1st Half")
+        expect(page.locator(".ov-division")).to_have_text(division.title)
+        # The bar sits along the bottom of the frame, in the middle.
+        bar = page.locator(".ov-bar").bounding_box()
+        assert abs(bar["x"] + bar["width"] / 2 - 960) < 1, bar
+        assert 900 < bar["y"] < 1000, bar
+
+        with scorer_phone(browser, login, base, season, django_user_model) as scoring:
+            scoring.get_by_role("button", name="Add one to Australia").click()
+            expect(page.locator("#sb-home-score")).to_have_text("1")
+            # Nothing is swept across the bar until the scorer is named.
+            flash = page.locator("#sb-flash")
+            expect(flash).to_be_hidden()
+            page.screenshot(
+                path=str(screenshot_dir / "compops_overlay.png"), omit_background=True
+            )
+
+            # Named, the scorer is swept across the bar in the team's colour,
+            # for as long as the setting says, then the bar shows again.
+            seven = TeamAssociation.objects.get(team=match.home_team, number=7)
+            scoring.locator("#sc-pick-home").get_by_role(
+                "button", name=seven.numbered_name
+            ).click()
+            expect(flash).to_be_visible()
+            expect(flash.locator(".ov-flash-number")).to_have_text("7")
+            expect(flash.locator(".ov-flash-name")).to_have_text(
+                f"{seven.person.first_name} {seven.person.last_name}"
+            )
+            expect(flash.locator(".ov-flash-team")).to_have_text("Australia")
+            assert flash.evaluate("el => getComputedStyle(el).backgroundColor") == (
+                page.locator(".ov-home").evaluate(
+                    "el => getComputedStyle(el).backgroundColor"
+                )
+            )
+            page.wait_for_timeout(800)
+            page.screenshot(
+                path=str(screenshot_dir / "compops_overlay_scored.png"),
+                omit_background=True,
+            )
+            expect(flash).to_be_hidden(timeout=5000)
+
+            # The division is given an overlay of its own. The next update
+            # brings it, and the page loads itself again to match: both of
+            # its boards are live.
+            Division.objects.filter(pk=division.pk).update(
+                overlay_template=example.read_text()
+            )
+            scoring.get_by_role("button", name="Add one to New Zealand").click()
+            expect(page.locator("#board")).to_have_attribute(
+                "data-template", re.compile(rf"^division:{division.pk}:")
+            )
+            expect(page.locator("#where")).to_have_text(re.compile(r"Field 1"))
+            expect(page.locator("#sb-away-score")).to_have_text("1")
+            scoring.get_by_role("button", name="Add one to Australia").click()
+            expect(page.locator("#sb-home-score")).to_have_text("2")
+            page.screenshot(
+                path=str(screenshot_dir / "compops_overlay_custom_template.png"),
+                omit_background=True,
+            )
+    finally:
+        stream.close()
+
+    # A smaller source of the same shape shows the same frame, scaled.
+    Division.objects.filter(pk=division.pk).update(overlay_template="")
+    small = browser.new_context(viewport={"width": 1280, "height": 720})
+    page = small.new_page()
+    try:
+        page.goto(base + reverse("compops:scoreboard-overlay", kwargs=names))
+        frame = page.locator(".ov-frame").bounding_box()
+        assert (frame["width"], frame["height"]) == (1280, 720)
+        bar = page.locator(".ov-bar").bounding_box()
+        assert abs(bar["x"] + bar["width"] / 2 - 640) < 1, bar
+    finally:
+        small.close()
+
+
+SCORER_NAMES = {"competition": "pacific-cup", "season": "pc26", "ground": "field-1"}
+
+
+@contextmanager
+def scorer_phone(browser, login, base, season, django_user_model):
+    """A scorer, who is not staff, signed in on a phone at Field 1's scorer page."""
+    scorer = django_user_model.objects.create_user(
+        username="scorer", password="password"
     )
+    assign_perm("competition.score_season", scorer, season)
+    phone = browser.new_context(viewport={"width": 390, "height": 844})
+    scoring = phone.new_page()
+    try:
+        login(scoring, base, "scorer")
+        scoring.goto(base + reverse("compops:scorer", kwargs=SCORER_NAMES))
+        yield scoring
+    finally:
+        phone.close()
+
+
+def test_scorer_says_who_scored_and_the_score_shows_it(
+    browser, login, asgi_live_server, tournament, django_user_model, screenshot_dir
+):
+    match = tournament["match"]
+    seven = TeamAssociation.objects.get(team=match.home_team, number=7)
+    with scorer_phone(
+        browser, login, asgi_live_server.url, tournament["season"], django_user_model
+    ) as scoring:
+        scoring.get_by_role("button", name="Add one to Australia").click()
+        # The score is in at once; the question comes after it.
+        expect(scoring.locator("#sc-home-score")).to_have_text("1")
+        pick = scoring.locator("#sc-pick-home")
+        expect(pick).to_be_visible()
+        expect(pick.get_by_role("button")).to_have_count(SQUAD + 2)
+        scoring.screenshot(path=str(screenshot_dir / "compops_scorer_who_scored.png"))
+        pick.get_by_role("button", name=seven.numbered_name).click()
+        expect(pick).to_be_hidden()
+        expect(scoring.locator(".sc-who-name").first).to_have_text(seven.numbered_name)
+        scoring.screenshot(
+            path=str(screenshot_dir / "compops_scorer_who_scored_named.png")
+        )
+
+        # It can be changed while it is the team's latest, or skipped.
+        scoring.get_by_role("button", name="Change").click()
+        expect(pick).to_be_visible()
+        pick.get_by_role("button", name="Skip").click()
+        expect(pick).to_be_hidden()
+    (event,) = match.events.all()
+    assert (event.kind, event.side, event.player_id) == (
+        "score",
+        "home",
+        seven.person_id,
+    )
+
+
+def test_turning_the_question_off_lasts_through_a_reload(
+    browser, login, asgi_live_server, tournament, django_user_model
+):
+    with scorer_phone(
+        browser, login, asgi_live_server.url, tournament["season"], django_user_model
+    ) as scoring:
+        toggle = scoring.locator(".sc-ask")
+        expect(toggle).to_have_attribute("aria-pressed", "true")
+        toggle.click()
+        expect(toggle).to_have_attribute("aria-pressed", "false")
+        expect(toggle).to_have_text(
+            "Not asking who scored · turn on", use_inner_text=True
+        )
+
+        scoring.reload()
+        expect(scoring.locator(".sc-ask")).to_have_attribute("aria-pressed", "false")
+        scoring.get_by_role("button", name="Add one to Australia").click()
+        expect(scoring.locator("#sc-home-score")).to_have_text("1")
+        # Asked or not, the score was the press's; give a question the time
+        # it would take to come, and see it did not.
+        scoring.wait_for_timeout(500)
+        expect(scoring.locator("#sc-pick-home")).to_be_hidden()
+        # The scorer can still name the scorer, by asking for it.
+        scoring.get_by_role("button", name="Who scored?").first.click()
+        expect(scoring.locator("#sc-pick-home")).to_be_visible()
+
+        # On again, and the next score asks.
+        scoring.locator(".sc-ask").click()
+        expect(scoring.locator(".sc-ask")).to_have_attribute("aria-pressed", "true")
+        scoring.get_by_role("button", name="Skip").click()
+        scoring.get_by_role("button", name="Add one to Australia").click()
+        expect(scoring.locator("#sc-home-score")).to_have_text("2")
+        expect(scoring.locator("#sc-pick-home")).to_be_visible()
+
+
+def test_public_match_page_follows_the_live_score_without_a_reload(
+    page,
+    browser,
+    login,
+    asgi_live_server,
+    tournament,
+    django_user_model,
+    screenshot_dir,
+):
+    placeholder, _ = Placeholder.objects.get_or_create(
+        path="tournamentcontrol.competition.sites.CompetitionSite",
+        namespace="competition",
+    )
+    SitemapNode.objects.create(
+        title="Competitions", slug="competitions", object=placeholder
+    )
+    match = tournament["match"]
+    # Halves of 25 minutes: 20 minutes in, the first has 5 left.
+    Division.objects.filter(pk=match.stage.division_id).update(
+        period_minutes=25, break_minutes=5
+    )
+    division = match.stage.division
+    base = asgi_live_server.url
+    # The competition pages hang off the sitemap node made above, so their
+    # names are not in this process's URLconf: the address is spelt out, as
+    # test_mysideline.py spells out its pages.
+    match_url = (
+        f"{base}/competitions/pacific-cup/pc26/{division.slug}/match:{match.pk}/"
+    )
+    with scorer_phone(
+        browser, login, base, tournament["season"], django_user_model
+    ) as scoring:
+        # At a venue whose clocks start on time, the first score starts it.
+        scoring.get_by_role("button", name="Add one to Australia").click()
+        expect(scoring.locator("#sc-home-score")).to_have_text("1")
+
+        page.goto(match_url)
+        live = page.locator("#match-live")
+        expect(live.locator(".live-flag")).to_have_text("Live")
+        expect(live.locator(".points").first).to_have_text("1")
+        expect(live.locator(".live-event")).to_have_count(1)
+
+        scoring.get_by_role("button", name="Add one to New Zealand").click()
+        scoring.get_by_role("button", name="Add one to Australia").click()
+        expect(live.locator(".points").first).to_have_text("2")
+        expect(live.locator(".points").last).to_have_text("1")
+        expect(live.locator(".live-event")).to_have_count(3)
+        expect(live.locator(".live-event .clock").first).to_have_text(
+            re.compile(r"^0[0-5]:\d\d · 1st Half$")
+        )
+        page.screenshot(
+            path=str(screenshot_dir / "match_page_live_score.png"), full_page=True
+        )
+
+        scoring.get_by_role("button", name="Take one off Australia").click()
+        expect(live.locator(".points").first).to_have_text("1")
+        expect(live.locator(".live-event")).to_have_count(2)
 
 
 def hold(page, button):

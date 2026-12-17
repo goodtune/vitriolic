@@ -195,6 +195,34 @@ def booth_events(site):
     return view
 
 
+def match_events(site):
+    """
+    The public match page's stream: its live block, again whenever the match
+    is scored or its clock started. Anyone may open it, as anyone may see a
+    scoreboard or the match page, and it sends no more than the page shows.
+    """
+
+    async def view(request, competition, season, match_pk):
+        season = await get_season(competition, season)
+        match, venue = await site.live_match(season, match_pk)
+
+        def snapshot():
+            return site.match_live_fragments(request, match.pk)
+
+        def on_event(event):
+            # A scorer names the match; a venue's timekeeper names the venue.
+            if event.get("match") != match.pk and event.get("venue") != venue:
+                return []
+            return snapshot()
+
+        feed = await subscribe(season.pk, scope=SCOPE)
+        return DatastarResponse(
+            stream(season.pk, feed, snapshot, on_event), headers=SSE_HEADERS
+        )
+
+    return view
+
+
 def scoreboard_events(site):
     async def view(request, competition, season, ground):
         season = await get_season(competition, season)
@@ -202,8 +230,8 @@ def scoreboard_events(site):
         # A board is for anyone to see. The scorer's page says that it is
         # one, and is sent its own copy, with the buttons.
         signals = read_signals(request) or {}
-        scorer = signals.get("board") == "scorer"
-        if scorer:
+        board = signals.get("board", "display")
+        if board == "scorer":
             user = await request.auser()
             if not user.is_authenticated:
                 return redirect_to_login(request.get_full_path())
@@ -211,7 +239,7 @@ def scoreboard_events(site):
                 return HttpResponseForbidden()
 
         def snapshot():
-            return site.scoreboard_fragments(request, season, ground, scorer)
+            return site.scoreboard_fragments(request, season, ground, board)
 
         def on_event(event):
             # Every ground of the season shares the channel. A score is one

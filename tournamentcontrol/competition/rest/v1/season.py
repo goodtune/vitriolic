@@ -1,9 +1,14 @@
+from django.db.models import Prefetch
 from rest_framework import serializers
 from rest_framework_nested.serializers import NestedHyperlinkedModelSerializer
 
 from tournamentcontrol.competition import models
+from tournamentcontrol.competition.query import (
+    division_visible_q,
+    season_visible_q,
+)
 
-from .viewsets import SlugViewSet
+from .viewsets import VisibleViewSet
 
 
 class PlaceSerializer(serializers.ModelSerializer):
@@ -79,11 +84,14 @@ class SeasonSerializer(ListSeasonSerializer):
         fields = ("title", "slug", "url", "divisions", "referees")
 
 
-class SeasonViewSet(SlugViewSet):
+class SeasonViewSet(VisibleViewSet):
     serializer_class = SeasonSerializer
     list_serializer_class = ListSeasonSerializer
 
     def get_queryset(self):
+        user = self.request.user
+        divisions = models.Division.objects.filter(division_visible_q(user))
         return models.Season.objects.filter(
-            competition__slug=self.kwargs["competition_slug"]
-        )
+            season_visible_q(user),
+            competition__slug=self.kwargs["competition_slug"],
+        ).prefetch_related(Prefetch("divisions", queryset=divisions))

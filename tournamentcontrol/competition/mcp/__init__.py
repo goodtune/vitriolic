@@ -20,13 +20,14 @@ Hosting
 by its docstring, with its input schema derived from the type hints. The
 Django request that carried the MCP call is made available to the toolset
 through a context variable that ``views.MCPView`` sets, so ``whoami`` can
-identify the caller and superusers can see draft divisions.
+identify the caller and those who may preview see what the public may not.
 
 Visibility
 ----------
-The tools follow the same rules as the public web site: only enabled
-competitions and seasons are visible, and divisions marked as draft are
-hidden unless the calling user is a superuser.
+The tools follow the same rules as the public web site (``docs/visibility.md``):
+disabled competitions, disabled seasons and draft divisions are left out,
+except a season or division the calling user may preview
+(``tournamentcontrol.competition.query.can_preview``).
 
 Deployment
 ----------
@@ -44,6 +45,7 @@ from typing import Any, Literal
 
 from asgiref.sync import sync_to_async
 from django.conf import settings
+from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ImproperlyConfigured, ObjectDoesNotExist
 from django.db.models import Count, F, Max, Min, Q
 from django.db.models.functions import Coalesce
@@ -62,6 +64,10 @@ from tournamentcontrol.competition.models import (
     Stage,
     Team,
     Venue,
+)
+from tournamentcontrol.competition.query import (
+    division_visible_q,
+    season_visible_q,
 )
 
 #: The title of a side of a match with no team and nothing to decide it by.
@@ -373,51 +379,46 @@ class CompetitionToolset:
     def _user(self):
         return getattr(self.request, "user", None)
 
-    def _is_superuser(self):
-        return bool(getattr(self._user(), "is_superuser", False))
+    def _viewer(self):
+        """The user whose view of the public site the tools give."""
+        user = self._user()
+        return AnonymousUser() if user is None else user
+
+    def _season_q(self, path=""):
+        return season_visible_q(self._viewer(), path)
+
+    def _division_q(self, path=""):
+        return division_visible_q(self._viewer(), path)
 
     def _now(self):
         now = timezone.now()
         return now, timezone.localdate(now)
 
     def _visible_competitions(self):
-        return Competition.objects.filter(enabled=True)
+        return Competition.objects.public()
 
     def _visible_seasons(self):
-        return Season.objects.filter(
-            enabled=True, competition__enabled=True
-        ).select_related("competition")
+        return Season.objects.filter(self._season_q()).select_related("competition")
 
     def _visible_venues(self):
-        return Venue.objects.filter(
-            season__enabled=True, season__competition__enabled=True
-        ).select_related("season__competition")
+        return Venue.objects.filter(self._season_q("season")).select_related(
+            "season__competition"
+        )
 
     def _visible_divisions(self):
-        divisions = Division.objects.filter(
-            season__enabled=True, season__competition__enabled=True
+        return Division.objects.filter(self._division_q()).select_related(
+            "season__competition"
         )
-        if not self._is_superuser():
-            divisions = divisions.public()
-        return divisions.select_related("season__competition")
 
     def _visible_teams(self):
-        teams = Team.objects.filter(
-            division__season__enabled=True,
-            division__season__competition__enabled=True,
+        return Team.objects.filter(self._division_q("division")).select_related(
+            "club", "division__season__competition"
         )
-        if not self._is_superuser():
-            teams = teams.filter(division__draft=False)
-        return teams.select_related("club", "division__season__competition")
 
     def _visible_stages(self):
-        stages = Stage.objects.filter(
-            division__season__enabled=True,
-            division__season__competition__enabled=True,
+        return Stage.objects.filter(self._division_q("division")).select_related(
+            "division__season__competition"
         )
-        if not self._is_superuser():
-            stages = stages.filter(division__draft=False)
-        return stages.select_related("division__season__competition")
 
     def _visible_matches(self, annotated=True):
         """
@@ -429,13 +430,7 @@ class CompetitionToolset:
         so counting uses the plain base manager instead.
         """
         manager = Match.objects if annotated else Match._base_manager
-        matches = manager.filter(
-            stage__division__season__enabled=True,
-            stage__division__season__competition__enabled=True,
-        )
-        if not self._is_superuser():
-            matches = matches.exclude(stage__division__draft=True)
-        return matches
+        return manager.filter(self._division_q("stage__division"))
 
     def _detailed(self, matches):
         return matches.select_related(
@@ -446,6 +441,10 @@ class CompetitionToolset:
             "away_team__club",
             "forfeit_winner",
         ).defer("live_stream_thumbnail_image")
+
+    def _team_detail(self, team):
+        """How ``list_teams`` and ``get_team`` describe the team itself."""
+        return _team_ref(team)
 
     def _team_matches(self, team):
         return self._detailed(
@@ -557,11 +556,8 @@ class CompetitionToolset:
         return matches
 
     def _seasons_with_dates(self):
-        match_q = Q(divisions__stages__matches__date__isnull=False)
-        division_q = None
-        if not self._is_superuser():
-            match_q &= Q(divisions__draft=False)
-            division_q = Q(divisions__draft=False)
+        division_q = self._division_q("divisions")
+        match_q = Q(divisions__stages__matches__date__isnull=False) & division_q
         return self._visible_seasons().annotate(
             first_date=Min("divisions__stages__matches__date", filter=match_q),
             last_date=Max("divisions__stages__matches__date", filter=match_q),
@@ -909,7 +905,7 @@ class CompetitionToolset:
             "total": total,
             "teams": [
                 {
-                    "team": _team_ref(team),
+                    "team": self._team_detail(team),
                     "division": _ref(team.division),
                     "season": _ref(team.division.season),
                     "competition": _ref(team.division.season.competition),
@@ -957,7 +953,7 @@ class CompetitionToolset:
             )
 
         return {
-            "team": _team_ref(team),
+            "team": self._team_detail(team),
             "club": _ref(team.club),
             "division": _ref(team.division),
             "pool": _ref(team.stage_group),
@@ -1278,8 +1274,9 @@ class CompetitionToolset:
         and last match.
 
         When ``authenticated`` is false the caller is anonymous: ask which
-        team or club they follow and use ``search`` instead. Superusers can
-        also see divisions still in draft.
+        team or club they follow and use ``search`` instead. Superusers, and
+        staff who may change seasons or divisions, also see disabled seasons
+        and draft divisions, as on the public site.
         """
         user = self._user()
         if user is None or not getattr(user, "is_authenticated", False):

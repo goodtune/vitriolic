@@ -130,6 +130,8 @@ class APITests(TestCase):
 
     def test_division_detail(self):
         """Test division-detail endpoint"""
+        self.team1.abbreviation = "ONE"
+        self.team1.save()
         self.get(
             "v1:competition:division-detail",
             competition_slug=self.competition.slug,
@@ -150,6 +152,7 @@ class APITests(TestCase):
                         "id": self.team1.id,
                         "title": self.team1.title,
                         "slug": self.team1.slug,
+                        "abbreviation": "ONE",
                         "club": {
                             "abbreviation": self.club.abbreviation,
                             "facebook": self.club.facebook,
@@ -167,6 +170,7 @@ class APITests(TestCase):
                         "id": self.team2.id,
                         "title": self.team2.title,
                         "slug": self.team2.slug,
+                        "abbreviation": "",
                         "club": {
                             "abbreviation": self.team2.club.abbreviation,
                             "facebook": self.team2.club.facebook,
@@ -303,6 +307,7 @@ class APITests(TestCase):
                     "id": match1.home_team.id,
                     "title": match1.home_team.title,
                     "slug": match1.home_team.slug,
+                    "abbreviation": "",
                     "club": {
                         "abbreviation": match1.home_team.club.abbreviation,
                         "facebook": match1.home_team.club.facebook,
@@ -320,6 +325,7 @@ class APITests(TestCase):
                     "id": match1.away_team.id,
                     "title": match1.away_team.title,
                     "slug": match1.away_team.slug,
+                    "abbreviation": "",
                     "club": {
                         "abbreviation": match1.away_team.club.abbreviation,
                         "facebook": match1.away_team.club.facebook,
@@ -548,24 +554,28 @@ class APITests(TestCase):
                     "id": alpha.id,
                     "title": "Alpha",
                     "slug": "alpha",
+                    "abbreviation": "",
                     "club": None,
                 },
                 {
                     "id": beta.id,
                     "title": "Beta",
                     "slug": "beta",
+                    "abbreviation": "",
                     "club": None,
                 },
                 {
                     "id": gamma.id,
                     "title": "Gamma",
                     "slug": "gamma",
+                    "abbreviation": "",
                     "club": None,
                 },
                 {
                     "id": delta.id,
                     "title": "Delta",
                     "slug": "delta",
+                    "abbreviation": "",
                     "club": None,
                 },
             ],
@@ -757,6 +767,7 @@ class APITests(TestCase):
                     "id": t.id,
                     "title": t.title,
                     "slug": t.slug,
+                    "abbreviation": "",
                     "club": (
                         {
                             "abbreviation": t.club.abbreviation,
@@ -871,6 +882,7 @@ class APITests(TestCase):
                     "id": t.id,
                     "title": t.title,
                     "slug": t.slug,
+                    "abbreviation": "",
                     "club": (
                         {
                             "abbreviation": t.club.abbreviation,

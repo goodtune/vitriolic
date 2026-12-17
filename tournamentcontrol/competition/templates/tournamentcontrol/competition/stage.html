@@ -47,9 +47,7 @@
 										{% if match.label %}
 											{% trans match.label %}
 										{% else %}
-											{% if not match.is_final %}
-												{% blocktrans with num=match.round|default:forloop.parentloop.counter %}Round {{ num }}{% endblocktrans %}
-											{% endif %}
+											{% blocktrans with num=match.round|default:forloop.parentloop.counter %}Round {{ num }}{% endblocktrans %}
 										{% endif %}
 									{% endifchanged %}
 								</td>

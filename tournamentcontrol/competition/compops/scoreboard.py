@@ -16,19 +16,35 @@ import dataclasses
 import datetime
 import hashlib
 import json
+import logging
+import re
 
+from django.db import transaction
+from django.http import Http404
 from django.template import Context, Engine, TemplateDoesNotExist, TemplateSyntaxError
 from django.templatetags.static import static
+from django.urls import NoReverseMatch
 from django.utils import timezone
 from django.utils.html import format_html
 from django.utils.translation import gettext as _
 
+from touchtechnology.common.backgrounds import background_colour, background_url
 from tournamentcontrol.competition.compops import queries
 from tournamentcontrol.competition.compops.board_tag import RENDERED
+from tournamentcontrol.competition.compops.default_settings import (
+    OVERLAY_SCORED_SECONDS,
+    SCOREBOARD_BACKGROUND,
+)
+from tournamentcontrol.competition.models import Match, MatchEvent
+
+logger = logging.getLogger(__name__)
 
 #: The channel of a season's bus that its scoreboards listen to. A tap of a
 #: scorer's button is news to a board, and noise in the ops desk's activity.
 SCOPE = "scoreboard"
+
+#: The name of a board that ``{% board %}`` rendered: its element's id.
+BOARD_ID = re.compile(r'^<div id="([^"]+)"')
 
 #: How long a finished match stays on the board before the next one takes it.
 HOLD = datetime.timedelta(minutes=2)
@@ -243,6 +259,78 @@ def timing(match):
     )
 
 
+def period_names(match):
+    """
+    What the periods of ``match`` are called on its scoreboard, by number from
+    1: "1st Half", "2nd Quarter" (see ``Clock.names``). Empty for a match that
+    has no clock, as ``clock_for`` gives none.
+    """
+    periods, period_minutes, _break, name, _half = timing(match)
+    if not periods or not period_minutes:
+        return {}
+    clock = Clock(start=None, periods=periods, period=1, pause=0, name=name.strip())
+    named = (
+        label
+        for (kind, _seconds), label in zip(clock.phases, clock.names)
+        if kind == "period"
+    )
+    return dict(enumerate(named, start=1))
+
+
+def live_events(match):
+    """
+    The live events of ``match`` for its chronology, each with
+    ``period_name``: its scoreboard's name for the period, or ``None``.
+    """
+    names = period_names(match)
+    events = list(match.live_events())
+    for event in events:
+        event.period_name = names.get(event.period)
+    return events
+
+
+def scored(match, clock):
+    """
+    The latest live score of ``match`` whose scorer is named, for the
+    overlay to show across its bar: ``pk``, ``side``, the player's shirt
+    ``number`` (``None`` when the team gave none) and ``name``, and ``time``,
+    how far into the match it was scored ("13:20"; empty without a clock).
+    ``seconds`` is how long the overlay shows it. ``None`` when no score of
+    the match names its scorer.
+
+    The scorer is named after the score is recorded, so this changes when a
+    name is given, which is when the overlay shows it.
+    """
+    event = (
+        match.events.live()
+        .filter(kind=MatchEvent.Kind.SCORE, player__isnull=False)
+        .select_related("player")
+        .order_by("-recorded_at", "-pk")
+        .first()
+    )
+    if event is None:
+        return None
+    team = getattr(match, f"{event.side}_team")
+    number = (
+        team.people.filter(person=event.player).values_list("number", flat=True).first()
+        if team is not None
+        else None
+    )
+    time = ""
+    if clock is not None and event.period and event.remaining is not None:
+        played = (event.period - 1) * clock.period + clock.period - event.remaining
+        minutes, seconds = divmod(max(played, 0), 60)
+        time = f"{minutes:02d}:{seconds:02d}"
+    return {
+        "pk": event.pk,
+        "side": event.side,
+        "number": number,
+        "name": f"{event.player.first_name} {event.player.last_name}",
+        "time": time,
+        "seconds": OVERLAY_SCORED_SECONDS,
+    }
+
+
 def clock_for(match, ground):
     """
     The clock of ``match`` on ``ground``, or ``None`` when nothing gives it a
@@ -281,12 +369,47 @@ class Round:
 
     @property
     def waiting(self):
-        """The matches whose clocks wait to be started."""
+        """The matches whose clocks wait to be started, each with its clock."""
         return [
-            match
+            (match, clock)
             for match, clock in self.matches
             if clock is not None and clock.start is None
         ]
+
+
+def start_clocks(matches, user, now=None):
+    """
+    Start the clocks of ``matches`` (pairs of a match and its clock, which may
+    be ``None``) that have not been started, all at ``now``, and record a
+    start event for each. A clock started already keeps its start and records
+    nothing. Return the keys of the matches it started.
+    """
+    now = now or timezone.now()
+    clocks = {match.pk: clock for match, clock in matches}
+    with transaction.atomic():
+        # Locked in the order of their keys, as every writer locks them.
+        started = list(
+            Match._base_manager.select_for_update()
+            .filter(pk__in=clocks, clock_started_at=None)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        Match._base_manager.filter(pk__in=started).update(clock_started_at=now)
+        events = []
+        for pk in started:
+            clock = clocks[pk]
+            moment = dataclasses.replace(clock, start=now).at(now) if clock else None
+            events.append(
+                MatchEvent(
+                    match_id=pk,
+                    kind=MatchEvent.Kind.START,
+                    recorded_by=user,
+                    recorded_at=now,
+                    **MatchEvent.clock_fields(moment),
+                )
+            )
+        MatchEvent.objects.bulk_create(events)
+    return started
 
 
 def venue_rounds(venue, now):
@@ -334,10 +457,16 @@ def board_match(ground, now):
 
 def team_code(match, side):
     """
-    A few letters for a team, for where its logo would go: its club's
-    abbreviation, else the start of its name.
+    A few letters for a team, for where its logo would go: the team's own
+    abbreviation, else its club's, else the start of its name. A side with
+    no team yet is "TBA".
+
+    The code is a label only. Anything keyed on the club (a flag, say) reads
+    ``team.club.abbreviation`` itself, not this.
     """
     team = getattr(match, f"{side}_team")
+    if team is not None and team.abbreviation:
+        return team.abbreviation
     club = team.club if team is not None else None
     if club is not None and club.abbreviation:
         return club.abbreviation
@@ -375,23 +504,54 @@ ENGINE = Engine(
 SCOPES = ("stage", "division", "season", "competition")
 
 
-def template_for(season, match=None):
+def background():
     """
-    The scoreboard template written in the admin that applies, as
-    ``(key, source)``: that of the match's stage, else its division, else the
-    season, else the competition. ``(None, None)`` when none of them has one,
-    and the project's own template draws the board.
+    The background to put behind the boards, as ``{"url": ..., "colour": ...}``,
+    or ``None`` when ``COMPOPS_SCOREBOARD_BACKGROUND`` is not set. A project
+    whose URLconf cannot serve the background, or a theme that cannot be
+    drawn, is logged and leaves the boards without one: a screen at a ground
+    must show the score whatever is wrong with its decoration.
+    """
+    # The setting is a lazy proxy, never ``None`` itself: test its truth.
+    if not SCOREBOARD_BACKGROUND:
+        return None
+    theme = str(SCOREBOARD_BACKGROUND)
+    try:
+        return {"url": background_url(theme), "colour": background_colour(theme)}
+    except NoReverseMatch:
+        logger.warning(
+            "COMPOPS_SCOREBOARD_BACKGROUND is set, but the project's URLconf has "
+            "no 'background' route (include touchtechnology.common.urls)."
+        )
+    except Http404 as exc:
+        logger.warning(
+            "COMPOPS_SCOREBOARD_BACKGROUND names a background theme that cannot "
+            "be drawn: %s",
+            exc,
+        )
+    return None
+
+
+def template_for(season, match=None, variant="display"):
+    """
+    The template written in the admin that applies, as ``(key, source)``:
+    for the big screen (``display``) a scope's scoreboard template, for the
+    live stream's frame (``overlay``) its overlay template. The match's stage
+    has it, else its division, else the season, else the competition.
+    ``(None, None)`` when none of them has one, and the project's own
+    template draws the board.
 
     The key names the scope and carries a digest of the source, so a page
     can tell that another template has taken over, or that its own was
     edited, and load itself again.
     """
+    field = "overlay_template" if variant == "overlay" else "scoreboard_template"
     owners = []
     if match is not None:
         owners += [("stage", match.stage), ("division", match.stage.division)]
     owners += [("season", season), ("competition", season.competition)]
     for scope, owner in owners:
-        source = owner.scoreboard_template
+        source = getattr(owner, field)
         if source.strip():
             digest = hashlib.sha256(source.encode()).hexdigest()[:12]
             return f"{scope}:{owner.pk}:{digest}", source
@@ -423,8 +583,10 @@ def plain_context(context):
         "clock": None,
         "moment": None,
         "dots": context["dots"],
+        "scored": context["scored"],
         "board_url": context["board_url"],
         "events_url": context["events_url"],
+        "background": context["background"],
     }
     if match is not None:
         kick_off = timezone.localtime(match.datetime, context["tzinfo"])
@@ -470,7 +632,7 @@ def plain_context(context):
     # What every scoreboard page needs, whatever it looks like.
     plain["attrs"] = format_html(
         'data-signals__ifmissing="{{board: \'{}\'}}" data-indicator="connected" '
-        "data-effect=\"@get('{}', {{retryMaxCount: 1000}})\"",
+        "data-init=\"@get('{}', {{retryMaxCount: 1000}})\"",
         context["variant"],
         context["events_url"],
     )
@@ -490,12 +652,13 @@ def render_custom(source, context, board_only=False):
     """
     Render a template written in the admin with ``context`` (see
     ``plain_context``): the whole page, or only what its ``{% board %}`` tag
-    drew, which is what a live update sends.
+    drew (each of them, for a template with several), which is what a live
+    update sends.
     """
     boards = []
     page = ENGINE.from_string(source).render(Context({**context, RENDERED: boards}))
     if board_only:
-        return boards[0] if boards else ""
+        return "".join(boards)
     return page
 
 
@@ -520,26 +683,38 @@ SAMPLE = {
     "clock": {"periods": 2, "period_minutes": 20, "break_minutes": 5},
     "moment": {"kind": "period", "label": "1st Half", "display": "20:00", "period": 1},
     "dots": [{"kind": "period", "state": "on"}],
+    "scored": {
+        "pk": 1,
+        "side": "home",
+        "number": 7,
+        "name": "Sam Smith",
+        "time": "13:20",
+        "seconds": 8,
+    },
     "clock_attrs": "",
     "attrs": "",
     "scripts": "",
     "styles": "",
     "board_url": "",
     "events_url": "",
+    "background": None,
 }
 
 
-def check_template(source):
+def check_template(source, variant="display"):
     """
-    Why ``source`` cannot be a scoreboard template, or ``None`` when it can:
-    it must compile and render with what a board is given, and it must mark
-    the part the live updates replace with ``{% board %}``.
+    Why ``source`` cannot be a scoreboard template (or, for ``overlay``, an
+    overlay template), or ``None`` when it can: it must compile and render
+    with what a board is given, and it must mark the part the live updates
+    replace with ``{% board %}``, giving each of several a name of its own.
     """
     if not source.strip():
         return None
     boards = []
     try:
-        ENGINE.from_string(source).render(Context({**SAMPLE, RENDERED: boards}))
+        ENGINE.from_string(source).render(
+            Context({**SAMPLE, "variant": variant, RENDERED: boards})
+        )
     except TemplateDoesNotExist as exc:
         return _(
             "A scoreboard template cannot include or extend another "
@@ -553,4 +728,11 @@ def check_template(source):
             "while a match is played: the live updates replace what is "
             "between them."
         )
+    names = [BOARD_ID.match(board).group(1) for board in boards]
+    twice = sorted({name for name in names if names.count(name) > 1})
+    if twice:
+        return _(
+            "Give each {%% board %%} a name of its own: the live updates find "
+            "them by it (%(names)s)."
+        ) % {"names": ", ".join(twice)}
     return None

@@ -40,7 +40,8 @@ Times are reported in the local time of the venue (falling back to the season) a
 
 Every tool is published with a human readable `title` (at the top level and again as `annotations.title`, which is where the Claude connector directory reads it) and the annotations `readOnlyHint: true` and `destructiveHint: false`. Clients such as Claude use these to run the tools without asking the user to approve each call, and the Claude and ChatGPT connector directories require them on every tool before a server can be listed.
 
-Every tool follows the visibility rules of the public web site: only enabled competitions and seasons are returned, and divisions marked as draft are hidden unless the calling user is a superuser.
+Every tool follows the visibility rules of the public web site (see [What the public site shows](visibility.md)): disabled competitions, disabled seasons and draft divisions are left out.
+A superuser, or a staff user who may change seasons or divisions, also sees the disabled seasons and draft divisions they may preview.
 
 ### Worked examples
 

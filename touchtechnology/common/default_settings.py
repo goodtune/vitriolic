@@ -7,6 +7,7 @@ from django.utils.functional import SimpleLazyObject, empty
 
 __all__ = (
     "APP_ROUTING",
+    "BACKGROUND_THEMES",
     "CURRENCY_ABBREVIATION",
     "CURRENCY_SYMBOL",
     "HTMX_ADMIN_TABS",
@@ -65,6 +66,7 @@ def S(n, d=None):
 
 
 APP_ROUTING = S("APP_ROUTING", ())
+BACKGROUND_THEMES = S("BACKGROUND_THEMES", {})
 HTMX_ADMIN_TABS = S("HTMX_ADMIN_TABS", False)
 CURRENCY_ABBREVIATION = S("CURRENCY_ABBREVIATION", "AUD")
 CURRENCY_SYMBOL = S("CURRENCY_SYMBOL", "$")

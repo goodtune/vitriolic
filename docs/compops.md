@@ -70,11 +70,13 @@ Every ground of a season has a scoreboard: the score of the match being played, 
 | Page | Route | For |
 | --- | --- | --- |
 | The board | `compops:scoreboard` | a large screen at the ground |
-| The overlay | `compops:scoreboard-overlay` | a layer over the live stream: one bar, with nothing behind it |
+| The overlay | `compops:scoreboard-overlay` | a 1920x1080 frame over the live stream, with nothing behind it |
 | The scorer | `compops:scorer` | a phone, with a button to add one and to take one off for each team |
 | The timekeeper | `compops:timekeeper` | whoever sounds the hooter: one button that starts the clocks of every field of a venue |
 
 `compops:scoreboard-index` lists a season's grounds with a link to each page.
+
+The board, the overlay and their events are served for a disabled competition or season and for a draft division, on purpose: a screen at the ground must not go dark because of a publishing switch (see [What the public site shows](visibility.md)).
 
 ### The score
 
@@ -86,6 +88,85 @@ Until a progress score is kept, the board shows the result if the match has one.
 Each press of a scorer's button is published on a channel of its own, `season:<id>:scoreboard`.
 The boards of that ground are sent the new score at once.
 The ops desk's activity does not list the presses.
+
+### The event log
+
+Each press is also recorded as a `MatchEvent`: what happened in the match, when, and who recorded it.
+
+| Kind | Recorded when |
+| --- | --- |
+| `start` | a press really started the clock, from the scorer's page or the venue's timekeeper |
+| `score` | the scorer pressed "+" for a team; it has one point |
+| `dismissal` | someone added one in the admin; the scorer's page does not record them yet |
+| `correction` | the scorer pressed "−", or someone corrected an event in the admin |
+
+An event also keeps where the scoreboard clock was: the period and the seconds left of it.
+A match with no clock, or an event out of a period, has neither.
+
+Nothing in the log is edited or deleted to put a mistake right.
+A correction is a new event that reverses an earlier one, and an event is reversed once at most.
+The live events are those that are neither corrections nor reversed.
+"−" reverses the team's latest live score.
+A team whose score was kept before the log, with no live score to reverse, only has one taken off.
+
+The events are the record, and the progress scores are their running total, kept for the boards to read.
+Each press changes both in one transaction, under a lock on the match's row, so two scorers pressing at once are written one after the other and neither press is lost.
+`Match.recount_progress_scores()` sets the progress scores to what the live score events add up to.
+Nothing in the log saves the match, so the log never moves a ladder.
+
+A match is in progress (`Match.in_progress`, `Match.objects.in_progress()`) when it is not a bye, has no result and has started: it has a start event, a live score or a clock started by hand.
+A venue whose clocks start on time records no start event, so a match there is in progress from its first score.
+
+### Who scored
+
+After "+" the scorer's page asks who scored, from the scoring team's linked people who are players.
+The score is recorded first, so the question never holds up a press, and the scorer can skip it or keep pressing.
+While a score is the team's latest, the scorer can change its player or say that nobody is named.
+An older score is put right in the admin.
+
+A team with no players linked is never asked about.
+A button under the teams turns the question off, and on again, for that scorer and that match.
+The browser keeps the choice in `localStorage` (see `compops/scorer.js`); the server keeps nothing.
+
+### The result and the scorers
+
+Tournament Ops offers a match's live score when its result is entered, and saves it only when the operator saves it:
+
+- Where a match has no result and has a progress score, its row of the results panel starts from the progress scores, marked "From the scoreboard".
+- Where a match has no player statistics, the scorers modal starts each player's points from the live scores that name the player, marked the same way.
+
+Only Tournament Ops offers it, because there one Save is one match: each row of the results panel posts only its own match (`compops:match-result`), and the scorers modal is for one match.
+The admin's results page saves every row of a day with one Save, so an offer there would be saved with another match's result, even of a match still in play.
+The admin offers nothing: its results page and its statistics page start empty, as before.
+`MatchResultForm` offers the live score only when asked (`prefill_live_score=True`), and `MatchStatisticFormset` only when given `live_points`.
+
+A match with a result, or with statistics, is never changed by the live score.
+
+### The public match page
+
+While a match is in progress, the public match page (`match.html`) shows its live score, marked as live and not as the result, and the chronology of its live events: the time on the clock and the period, named as the scoreboard names it ("1st Half"), the team and, where it is known, the player.
+It is drawn by `match_live.html` in the page's `live` block, so a project that overrides `match.html` can place it.
+
+Where Tournament Ops is mounted, the page loads Datastar and opens the match's event stream (`compops:match-live`).
+The stream sends the live block again whenever a scorer's press names the match, the timekeeper starts the clocks of its venue, or the match's result is saved (the block then says "Full time").
+More readers add no polling: each holds the one stream.
+Anyone may open the stream, but only for a public match (`MatchQuerySet.public()`): its competition and season are enabled, its division is not a draft, it is not a bye and both its teams are known.
+The stream of any other match answers 404, and the page shows no live block for it.
+The check is made again on each send: a match whose division goes back to draft while the stream is open is sent the block empty.
+The stream stays open, because Datastar would only reconnect and get the 404.
+A site that shows only some competitions (the `competition` argument of `CompetitionSite`) is not known to the stream, so the stream checks only what holds for every site.
+It sends nothing the page does not show: never who kept the score.
+
+Tournament Ops needs ASGI and is optional.
+Where it is not mounted, the page shows the live score as it was rendered, with no stream.
+
+### The admin
+
+A match's page in the admin lists its events, in both shells.
+An event can be added, with the players of the two teams to choose from, and a score is counted in the progress score as it is added.
+"Correct" records a correction that reverses the event, and takes a score off the progress score.
+An event's player can be changed in the admin, from its team's players.
+No one can delete an event, not even a superuser: the log is the record.
 
 ### The clock
 
@@ -120,7 +201,8 @@ Like the timing, the name is the match's own if it has one, else its stage's, el
 
 The server works out where the clock is each time it renders the board, and the page's script counts on from the same numbers.
 The server sends its own time too, with each board and every 10 seconds (`COMPOPS_SCOREBOARD_SYNC`) down the board's event stream, so a screen whose clock is wrong, or drifts, still counts the official time.
-The script goes by the last few times it was sent, so a correction takes effect within a minute.
+The script goes by the times it was sent in the last two minutes, and takes a correction up gradually, so the clock does not stall or skip when one arrives; a clock that is more than two seconds out is put right at once.
+The script draws the clock only when what it shows is due to change, and again before the next frame whenever a live update changes the page, so the board never shows the time the server drew it with.
 
 ### The timekeeper
 
@@ -160,19 +242,76 @@ Override the small templates the board includes, in `tournamentcontrol/competiti
 Leave `scoreboard.html` as it is.
 The live updates find the score, the clock and the dots by the ids in its `board` partial, and the script counts the clock from the data attributes of `#sb-clock`.
 
-No model has a logo yet, so `_logo.html` shows a few letters for the team: its club's abbreviation, else the start of its name.
+No model has a logo yet, so `_logo.html` shows a few letters for the team, its `code`.
+The code is the first of these that is set:
+
+1. the team's own abbreviation
+2. its club's abbreviation
+3. the first three letters or digits of its name, in upper case, which is "TBA" for a side not yet decided
+
+The code is a label for the board, not a key for a flag or a club.
+A template that shows something for the club, such as a flag, reads `team.club.abbreviation` itself.
+
+To put an animated background behind every board, set `COMPOPS_SCOREBOARD_BACKGROUND` to a background theme, such as `"green-gold"` (see [Backgrounds](backgrounds.md) for the themes and how to add one).
+The board puts the theme's colour, then its image, on the page's `<body>`, outside the `board` partial, so a live update never starts the animation again.
+The overlay never shows it.
+The project's URLconf must include `touchtechnology.common.urls`, which serves the image; without it, or with a theme that can't be drawn, the board logs a warning and shows no background.
 
 A project can also replace the whole page for every board of the site: put its own `tournamentcontrol/competition/compops/scoreboard.html` ahead of this one on the template path.
 That template must keep the `board` partial, and inside it the ids and the data attributes of `#sb-clock`.
 
+### The overlay
+
+The overlay is a page of its own, `overlay.html`, drawn as a 1920x1080 frame.
+Every size in `overlay.css` is in `--u`, one pixel of that frame, so a browser source of any 16:9 size (such as 1280x720) shows the same frame, scaled.
+Along the bottom is the score bar: each team's logo and name, the two scores and the clock between them.
+Above the bar is the event, and below it the division and the period.
+A match with no clock shows its kick-off time where the clock would be.
+The four corners are left for logos at the top and watermarks at the bottom.
+
+Brand it as the board is branded: override the small templates it includes, in `tournamentcontrol/competition/compops/overlay/`.
+
+| Template | Where | Given |
+| --- | --- | --- |
+| `_logo_left.html` | the top left corner | the board's context; empty unless overridden |
+| `_logo_right.html` | the top right corner | the board's context; empty unless overridden |
+| `_watermark_left.html` | the bottom left corner | the board's context; empty unless overridden |
+| `_watermark_right.html` | the bottom right corner | the board's context; empty unless overridden |
+| `_title.html` | above the score bar | the board's context; the competition and the season unless overridden |
+| `_style.html` | in the page's head | nothing; set the `--ov-` variables of `overlay.css` in a `<style>` |
+
+Each team's logo is `scoreboard/_logo.html`, the same template as the board's.
+Until a model holds team logos it shows the team's letters; an override that draws an `<img>` or an `<svg>` has it fitted whole inside the cap at the end of the bar, whatever its shape, and nothing of it reaches past the cap.
+A corner holds an `<img>` or an `<svg>` of any shape: it is fitted inside the corner, against the frame's edge.
+`--ov-home-bg` and `--ov-away-bg` colour the two ends of the bar, and `--ov-accent` the line under the event and the name of the period.
+
+#### Who scored
+
+When a scorer names who scored, the overlay sweeps the scorer across the whole bar, in the scoring team's colour (`--ov-home-bg` or `--ov-away-bg`): how far into the match it was scored, the player's shirt number and name, and the team.
+After `COMPOPS_OVERLAY_SCORED_SECONDS` (8 unless changed) it sweeps off again, and the bar beneath shows the new score.
+How far into the match is counted from where the clock was: a score with 4:31 left of the first of two 20-minute halves was scored at 15:29.
+
+A score whose scorer is never named is not shown, and neither is the scorer of a score that a correction took off.
+A page that opens shows nothing it has already missed: only a scorer named while it is open is swept across the bar.
+
+The board carries the latest score that names its scorer in `#sb-scored`, which is hidden.
+`scoreboard.js` copies it into `#sb-flash` when a newer one arrives, and adds the class `on` to it for as long as the setting says, then `out` while it goes.
+`#sb-flash` has `data-ignore-morph`, so the live updates that arrive while it shows leave it alone.
+Later, the team colours will come from the database; for now they come from the template.
+
+The overlay asks for its own copy of the board (its `board` signal is `overlay`), so the live updates replace the `overlay` partial of `overlay.html`.
+Leave that template as it is, or keep the partial, its ids and the data attributes of `#sb-clock` in a template that replaces it.
+
 ### Write a whole page in the admin
 
-A competition, a season, a division and a stage each have a "Scoreboard template" field in the admin.
-It holds a whole page, as a Django template, that draws the boards of that scope in place of the usual one.
+A competition, a season, a division and a stage each have a "Scoreboard template" field and an "Overlay template" field in the admin.
+Each holds a whole page, as a Django template: the scoreboard template draws the boards of that scope, and the overlay template draws their overlays, in place of the usual ones.
 The template nearest the match is used: its stage's, else its division's, else the season's, else the competition's, else the project's template.
 A ground with no match today takes the season's, else the competition's.
+A scope's scoreboard template never draws its overlays, and its overlay template never draws its boards.
 
-`docs/examples/scoreboard-split.html` is a template to start from: the scores on the left, the clock on the right, the event's badge above the clock, and a picture behind them.
+`docs/examples/scoreboard-split.html` is a scoreboard template to start from: the scores on the left, the clock on the right, the event's badge above the clock, and a picture behind them.
+`docs/examples/overlay-broadcast.html` is an overlay template to start from: the 1920x1080 frame of the usual overlay, with placeholder logos in the four corners and the round and the field at the top.
 
 The look is the designer's.
 The live updates need four things of the template, and it is the designer's work to keep them:
@@ -181,20 +320,26 @@ The live updates need four things of the template, and it is the designer's work
 | --- | --- |
 | `{{ scripts }}` in the head | Datastar and the clock's script |
 | `{{ attrs }}` on the `<body>` | opens the event stream |
-| `{% board %}` and `{% endboard %}` | around the part that changes during a match; the updates replace what is between them |
+| `{% board %}` and `{% endboard %}` | around a part that changes during a match; the updates replace what is between them |
 | `{{ clock_attrs }}` on the clock's element, with `#sb-time` inside it | what the script counts the clock from, and where it writes the time |
+
+A template may have more than one board, such as an overlay's score bar at the bottom of the frame and the round at the top.
+Give each a name of its own in quotes, `{% board "where" %}`; the name is the `id` of the element the tag draws, and a board with no name is `board`.
+The updates send every board and replace each by its name, so what is outside the boards, such as a logo, is drawn once and never sent again.
+
+A template sweeps who scored across its own bar as the usual overlay does: put `#sb-scored`, hidden and inside a board, with what to show and `data-event`, `data-side` and `data-seconds` from `scored`, and `#sb-flash`, with `data-ignore-morph`, where to show it (see `docs/examples/overlay-broadcast.html`).
 
 `#sb-label` (the phase's name, such as "1st Half"; empty for a match of one period), `#sb-dots` (one `li` for each period and break; `dots` is empty for a match of one period) and `#sb-sound` (the button that turns the horn on) are used if they are there.
 The script sets the class of the clock's element to the phase (`before`, `period`, `break`, `over` or `ready`), for the template's styles to colour.
 `{{ styles }}` is the usual style sheet, for a template that wants to start from the usual look.
 
-The form tries a template before it saves it, and refuses one that does not compile or has no `{% board %}`.
+The form tries a template before it saves it, and refuses one that does not compile, has no `{% board %}`, or gives two boards the same name.
 
 A template written in the admin is given less than a template of the project's, because whoever may edit a stage may write one:
 
 - It has Django's own tags and filters and `{% board %}`.
   It cannot `{% load %}` a tag library, or include or extend another template.
-- It is given plain values, never a model: `competition`, `season`, `venue` and `ground` (each a `title`, most a `slug`), `match` (`pk`, `time`, `label`, `round`, `division`, `stage`), `home` and `away` (`name`, `code`, `score`), `clock` (`periods`, `period_minutes`, `break_minutes`, `half_time_minutes`), `moment` (`kind`, `label`, `display`, `period`), `dots` and `variant` (`display` or `overlay`).
+- It is given plain values, never a model: `competition`, `season`, `venue` and `ground` (each a `title`, most a `slug`), `match` (`pk`, `time`, `label`, `round`, `division`, `stage`), `home` and `away` (`name`, `code`, `score`), `clock` (`periods`, `period_minutes`, `break_minutes`, `half_time_minutes`), `moment` (`kind`, `label`, `display`, `period`), `dots`, `scored` (`pk`, `side`, `number`, `name`, `time`, `seconds`; `None` until a scorer is named), `background` (`url` and `colour` of the project's background; `None` unless `COMPOPS_SCOREBOARD_BACKGROUND` is set) and `variant` (`display` or `overlay`).
   A model would let a template read anything it leads to, such as a season's YouTube secrets.
 
 Images are the designer's to host: a template names them by address, or draws them itself as the example does.
@@ -204,7 +349,8 @@ Each board says which template drew it; when an update brings a board drawn by a
 
 ### Not yet
 
-The clock cannot be paused or put right, there is no extra time, and the progress score is not offered as the result when a match ends.
+The clock cannot be paused or put right, and there is no extra time.
+The scorer's page records no dismissals or substitutions.
 
 ## Template partials on Django 5.2
 
@@ -318,6 +464,10 @@ To turn a check off, put its id in `SILENCED_SYSTEM_CHECKS`.
 | Watch the booth: the lamp, the strip, the runsheet and the panes | login and `competition.commentate_season` (or `competition.stream_season`) on the season; staff status is not needed |
 | See a ground's scoreboard or its overlay | nothing; anyone with the address may |
 | Keep a scoreboard: change the score, start the clock, start a venue's clocks together | login and `competition.score_season` on the season; staff status is not needed |
+| Say who scored the team's latest score, from the scorer's page | login and `competition.score_season` on the season; staff status is not needed |
+| See a match's live score and events on the public match page, and its stream | nothing; anyone may, for a public match only |
+| Add an event to a match, or correct one, in the admin | `is_staff` and `competition.add_matchevent` |
+| Change an event's player in the admin | `is_staff` and `competition.change_matchevent` |
 | Go on air, end the broadcast or arm the next one from the booth | login and `competition.stream_season` on the season; staff status is not needed |
 
 Every dashboard action is part of the dashboard, so it needs `is_staff` as well as its own permission.
@@ -358,6 +508,8 @@ assign_perm("competition.stream_season", user, season)
 | `COMPOPS_EVENTS_OPTIONS` | `{}` | keyword arguments for the backend class; the Redis backend needs `{"url": "redis://localhost:6379/0"}` |
 | `COMPOPS_EVENTS_KEEPALIVE` | `20` | seconds between SSE keep-alive comments |
 | `COMPOPS_SCOREBOARD_SYNC` | `10` | seconds between the times a scoreboard is told the server's time |
+| `COMPOPS_OVERLAY_SCORED_SECONDS` | `8` | seconds an overlay shows who scored across its bar |
+| `COMPOPS_SCOREBOARD_BACKGROUND` | `None` | a background theme to put behind every board (see Branding); `None` for none |
 | `COMPOPS_ACTIVITY_LENGTH` | `50` | events kept for the activity feed |
 
 ## Serving

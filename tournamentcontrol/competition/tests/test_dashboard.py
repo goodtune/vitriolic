@@ -785,6 +785,66 @@ class WidgetShowTests(HomePageMixin, TestCase):
 
 
 @per_shell
+@freeze_time("2019-07-15 09:30 UTC")
+class FirstStageKnockoutHomePageTests(HomePageMixin, TestCase):
+    """
+    The admin's home page while a season in progress has a division whose only
+    stage is a knockout: two semi finals between real teams, and a final
+    between their winners that has a date but no time yet.
+
+    A widget that fails is left out of the page rather than failing it, so
+    the page answering 200 is not enough: Awaiting Scores and Progress Teams
+    must both be drawn, and no widget may be left out.
+    """
+
+    user_factory = SuperUserFactory
+
+    def setUp(self):
+        super().setUp()
+        self.superuser = self.make_user("superuser")
+        self.stage = StageFactory.create(
+            division__season__timezone="UTC", order=1, title="Finals"
+        )
+        kick_off = datetime.datetime(2019, 7, 15, 8, 30, tzinfo=ZoneInfo("UTC"))
+        self.semi_1, self.semi_2, self.final = knockout(self.stage, kick_off, kick_off)
+        # The final has a day but no kick-off yet.
+        self.final.date = datetime.date(2019, 7, 16)
+        self.final.time = None
+        self.final.datetime = None
+        self.final.save()
+
+    def progress_url(self):
+        division = self.stage.division
+        return reverse(
+            "admin:fixja:competition:season:division:stage:progress",
+            args=(
+                division.season.competition_id,
+                division.season_id,
+                division.pk,
+                self.stage.pk,
+            ),
+        )
+
+    def get_home_page(self):
+        with (
+            self.login(self.superuser),
+            self.assertNoLogs("touchtechnology.common.templatetags.dashboard"),
+        ):
+            self.get_check_200("admin:index")
+        self.assertWidgetsShown("Awaiting Scores", "Progress Teams")
+
+    def test_semi_finals_awaiting_scores(self):
+        self.get_home_page()
+
+    def test_semi_finals_decided(self):
+        decide(self.semi_1, self.semi_2)
+        self.get_home_page()
+        self.assertResponseContains(
+            f'<a href="{self.progress_url()}">{self.stage.title}</a>'
+        )
+
+
+@per_shell
 @freeze_time("2019-07-15 09:00 UTC")
 class BasicResultWidgetLinkTests(TestCase):
     """

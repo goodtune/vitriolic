@@ -30,6 +30,9 @@ Both URLs are also exposed by the MCP administration tools (`create_competition`
 * **Admin**: linked seasons show a button named after the provider in the season list which leads to the *Synchronise with …* page and queues a synchronisation.
 * **Celery**: `tournamentcontrol.competition.tasks.synchronise_upstream` synchronises every enabled, incomplete linked season, isolating failures per season; `synchronise_upstream_season(season_pk)` does one.
   Schedule the former with Celery beat in the deploying project, for example every 15 minutes on match days.
+  It takes two optional lists of backend keys (`mysideline`, `revolutionise`): `backends` keeps the run to the providers named, and `exclude_backends` leaves them out.
+  A provider that refuses requests from one worker's network can then be left to a worker on another: schedule `synchronise_upstream` with `exclude_backends=["revolutionise"]` on the first and with `backends=["revolutionise"]` on the second.
+  With neither, every provider is synchronised, and a backend named in both is left out.
 * **Management command**: `synchronise_upstream [season_pk ...]`.
 * **Python**: `tournamentcontrol.competition.upstream.sync.synchronise_season`.
 
@@ -96,17 +99,35 @@ tournamentcontrol/competition/upstream/
 | pool | `StageGroup` on the regular stage; `Team.stage_group` and, for intra-pool matches, `Match.stage_group` |
 | team | `Team` (`upstream_id`); title and slug follow the remote name unless it has been changed locally |
 | match | `Match` (`upstream_id`): round number, date/time in the venue's time zone (falling back to the season's), `play_at`, teams, scores, bye, forfeit |
-| venue / field | `Venue` (matched by title within the season, created with the venue's coordinates and time zone when absent) and `Ground` ("Field *n*" for a numeric field, otherwise the field's name; created when absent) |
+| venue / field | `Venue` (matched by title within the season, created with the venue's coordinates and time zone when absent) and `Ground` ("Field *n*" for a numeric field, otherwise the field's name; created when absent); see [Venues and grounds](#venues-and-grounds) for a fixture with no field |
 | participant to be advised | `UndecidedTeam` labelled "TBA" on the stage |
 
 A division is created with a points formula from the provider's ladder template when one is available (MySideline publishes one per competition; revolutioniseSPORT's is inferred from the ladder totals), or the TFA standard ladder (`3*win + 2*draw + 1*loss + 3*bye + 3*forfeit_for`) otherwise; the forfeit score defaults from the template too.
 Ladder configuration is not overwritten by later syncs and may be changed freely.
 When defaults were applied the synchronisation says so in its warnings.
 A division or team created by hand with the same title as a remote one is *adopted* (linked) on the first synchronisation rather than duplicated, so ladder settings can be prepared before linking a season.
+A division or team that an earlier synchronisation detached is adopted again when the provider lists it once more: it is found by the remote name it kept (`upstream_title`), so a local title does not stop it, and the local title is kept.
+A detached match has no name, so it is adopted again when a listed match has the same stage, round, home team and away team; a fixture with a team still to be decided is not adopted.
+
+### Venues and grounds
+
+A match's `play_at` is decided in this order:
+
+1. The fixture names a field: that field's ground, created when absent.
+   The provider's field wins over a ground set by hand.
+2. No field, and the match already sits on a ground of the fixture's venue: that ground is kept, so a ground an administrator chose survives later syncs.
+   If the provider moves the fixture to another venue, the rules below apply to the new venue.
+3. No field, and the venue has a ground titled like the venue (ignoring case): that ground.
+   The synchronisation never creates it.
+4. Otherwise: the venue.
+
+Pages, feeds and calendars show a match in its place's own time zone, falling back to the season's rather than the venue's.
+So in rule 3, a ground whose zone would show the match at another local time than its venue's is not used: the match stays on the venue, and the synchronisation warns once per venue.
+Giving the ground the venue's time zone lets the next synchronisation use it.
 
 ## Naming
 
-The provider is authoritative for everything *except* the names of divisions and teams.
+The provider is authoritative for everything *except* the names of divisions and teams, and a ground chosen by hand for a fixture with no field (see [Venues and grounds](#venues-and-grounds)).
 Upstream naming is frequently unwieldy -- Central Coast Touch publishes a division on MySideline as "Born 2014 & 2013 u14 Boys" where "14 Boys" is what should appear on the website -- so the `title` of a linked `Division` or `Team` may be edited in the admin and the synchronisation keeps it.
 
 Because the local name may be ours or theirs, and either side can change it without telling the other, two copies of the remote name are kept beside our own (both non-editable, set only by the synchronisation and the admin form):
@@ -144,14 +165,21 @@ The whole snapshot is fetched before anything is written, then applied inside on
 * **scored** remotely: the scores are applied and the ladder is recalculated through the normal `Match` save signals.
   A result that is later changed or withdrawn is changed or cleared.
   A forfeit sets `is_forfeit`, `forfeit_winner` and the division's forfeit scores;
-* **removed** remotely: matches are deleted; teams are deleted once their upstream fixtures are gone, or detached (identifier cleared) when native matches or registrations reference them; pools and the finals stage are deleted once empty; a division is deleted when everything in it could be, otherwise it is kept, marked as *draft* and reported.
+* **no longer listed**: a division whose competition the provider no longer lists is *detached*, never deleted.
+  Its identifier is cleared, as are those of its teams and matches, and every row is kept: stages, pools, results, ladders, events and statistics.
+  A provider may list only the competitions being played (the revolutioniseSPORT index drops a competition once it finishes), so a missing competition says nothing about what it held.
+  Each detached division is reported, and so is a run in which at least half of the season's linked divisions are no longer listed;
+* **removed** within a competition that is still listed: a match with history (a result, a processed bye, a forfeit or washout, or any event, statistic or score sheet) is detached and kept; an unplayed fixture has been withdrawn or replaced, and is deleted so it does not stand beside its replacement.
+  A team is deleted with its unplayed fixtures when nothing else refers to it, and is detached otherwise (a kept match, a native match or a registration).
+  Pools and the finals stage are deleted once empty, and kept while a kept match is in them.
 
-Only records carrying an `upstream_id` are ever changed or removed; native divisions, teams and matches in the same season are untouched, and venues and grounds are never removed.
+Only records carrying an `upstream_id` are ever changed, detached or removed; native divisions, teams and matches in the same season are untouched, and venues and grounds are never removed.
+A detached record is a native one from then on, until the provider lists it again: its result may be edited by hand, and it appears in the admin's lists of matches awaiting results or details like any other.
 
 A transport failure, HTTP error, API error or a response that does not have the expected shape raises before the transaction starts, so a temporary outage never empties a competition.
 A database error during the apply rolls back the whole snapshot.
 
-Because the season URL selects what belongs to the season, moving a competition out of that selection upstream (re-tagging a MySideline competition to another year, or un-publishing a revolutioniseSPORT competition from the index when the season URL is the index) removes it locally on the next synchronisation, subject to the protection of native data above.
+Because the season URL selects what belongs to the season, moving a competition out of that selection upstream (re-tagging a MySideline competition to another year, or un-publishing a revolutioniseSPORT competition from the index when the season URL is the index) detaches it locally on the next synchronisation, keeping everything it holds.
 Mark a season *complete* once it is over; complete seasons are not synchronised by the periodic task.
 
 ## History

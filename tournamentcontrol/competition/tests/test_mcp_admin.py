@@ -41,10 +41,14 @@ from tournamentcontrol.competition.models import (
 )
 from tournamentcontrol.competition.tests import factories
 from tournamentcontrol.competition.tests.test_mcp_integration import (
+    NO_LISTEN_CAPABILITIES,
     NOW,
     TZ,
     MCPFixtureMixin,
     _match,
+    listen_capabilities,
+    modern_headers,
+    modern_request,
 )
 
 # Build the servers before freezegun replaces ``datetime.date`` (see
@@ -130,6 +134,9 @@ READ_TOOLS = {
     "list_division_exclusion_dates",
     "list_timeslots",
     "get_timeslots",
+    "get_competition",
+    "get_division",
+    "get_stage",
 }
 
 
@@ -190,6 +197,118 @@ class NarrowingToolTests(AdminFixtureMixin, TestCase):
                 ("European Championships 2026", "in_progress", "2026-07-19"),
                 ("Nationals 2026", "finished", "2026-06-20"),
             ],
+        )
+
+
+@freeze_time(NOW)
+@override_settings(ROOT_URLCONF="vitriolic.urls")
+class NarrowingToolHTTPTests(AdminFixtureMixin, TestCase):
+    """
+    ``recent_events`` and ``upcoming_events`` called over JSON-RPC through
+    ``AdminMCPView`` as a staff user give the same events as the public
+    server through ``MCPView``, plus the seasons only the admin server sees
+    (#711, first fixed by #642).
+    """
+
+    def call(self, url_name, tool, **arguments):
+        payload = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": tool, "arguments": arguments},
+        }
+        self.post(
+            url_name,
+            data=json.dumps(payload),
+            extra={
+                "content_type": "application/json",
+                "HTTP_ACCEPT": "application/json, text/event-stream",
+            },
+        )
+        self.assert_http_200_ok()
+        result = self.last_response.json()["result"]
+        self.assertEqual(result["isError"], False, result["content"])
+        return result["structuredContent"]
+
+    def compare(self, tool, **arguments):
+        self.login(self.staff)
+        admin = self.call("mcp-admin", tool, **arguments)
+        public = self.call("mcp", tool, **arguments)
+        self.assertEqual(admin["today"], public["today"])
+        self.assertEqual(admin["days"], public["days"])
+        # Each public event is on the admin server in the same shape. Only
+        # the counts may differ, because administrators see draft divisions.
+        admin_events = {e["season"]["id"]: e for e in admin["events"]}
+        for event in public["events"]:
+            with self.subTest(event=event["title"]):
+                admin_event = admin_events.get(event["season"]["id"], {})
+                counts = ("division_count", "match_count")
+                self.assertEqual(
+                    {k: v for k, v in admin_event.items() if k not in counts},
+                    {k: v for k, v in event.items() if k not in counts},
+                )
+        return admin, public
+
+    def counts(self, result):
+        return [
+            (e["title"], e["division_count"], e["match_count"])
+            for e in result["events"]
+        ]
+
+    def test_upcoming_events(self):
+        admin, public = self.compare("upcoming_events", days=365)
+        self.assertEqual(
+            [(e["title"], e["status"]) for e in public["events"]],
+            [
+                ("European Championships 2026", "in_progress"),
+                ("World Cup 2027", "upcoming"),
+            ],
+        )
+        self.assertEqual(
+            [(e["title"], e["status"]) for e in admin["events"]],
+            # The admin server also sees the disabled competition.
+            [
+                ("European Championships 2026", "in_progress"),
+                ("Old Series 2026", "upcoming"),
+                ("World Cup 2027", "upcoming"),
+            ],
+        )
+        self.assertEqual(
+            self.counts(public),
+            [("European Championships 2026", 2, 8), ("World Cup 2027", 1, 1)],
+        )
+        # The draft Mixed Open division and its match are counted too.
+        self.assertEqual(
+            self.counts(admin),
+            [
+                ("European Championships 2026", 3, 9),
+                ("Old Series 2026", 1, 1),
+                ("World Cup 2027", 1, 1),
+            ],
+        )
+
+    def test_recent_events(self):
+        admin, public = self.compare("recent_events")
+        expected = [
+            ("European Championships 2026", "in_progress", "2026-07-19"),
+            ("Nationals 2026", "finished", "2026-06-20"),
+        ]
+        for name, result in (("admin", admin), ("public", public)):
+            with self.subTest(server=name):
+                self.assertEqual(
+                    [
+                        (e["title"], e["status"], e["last_match_date"])
+                        for e in result["events"]
+                    ],
+                    expected,
+                )
+        self.assertEqual(
+            self.counts(public),
+            [("European Championships 2026", 2, 8), ("Nationals 2026", 1, 1)],
+        )
+        self.assertEqual(
+            self.counts(admin),
+            [("European Championships 2026", 3, 9), ("Nationals 2026", 1, 1)],
         )
 
 
@@ -844,6 +963,79 @@ UNTIMED_MATCH = {
 }
 
 
+def _scoreboard_keys(record):
+    """The scoreboard template entries of an MCP record, text or boolean."""
+    return {
+        name: record[name]
+        for name in ("scoreboard_template", "has_scoreboard_template")
+        if name in record
+    }
+
+
+class TeamAbbreviationTests(AdminFixtureMixin, TestCase):
+    """A team's own scoreboard abbreviation, through the admin tools."""
+
+    def stored(self, team_id):
+        return Team.objects.values_list("abbreviation", flat=True).get(pk=team_id)
+
+    def test_create_team_stores_it(self):
+        res = self.admin().create_team(
+            self.womens.pk, title="The Rebounders", abbreviation="reb"
+        )
+        self.assertEqual(
+            (res["team"]["abbreviation"], self.stored(res["team"]["id"])),
+            ("REB", "REB"),
+        )
+
+    def test_create_teams_stores_it(self):
+        res = self.admin().create_teams(
+            [
+                {
+                    "division_id": self.womens.pk,
+                    "title": "The Weapons",
+                    "abbreviation": "WPN",
+                },
+                {"division_id": self.womens.pk, "title": "The Reapers"},
+            ]
+        )
+        self.assertEqual(
+            [self.stored(team["id"]) for team in res["teams"]], ["WPN", ""]
+        )
+
+    def test_update_team_sets_keeps_and_clears_it(self):
+        admin = self.admin()
+        res = admin.update_team(self.aus_men.pk, abbreviation="AUM")
+        self.assertEqual(res["team"]["abbreviation"], "AUM")
+        res = admin.update_team(self.aus_men.pk, short_title="Aus")
+        self.assertEqual(
+            (res["team"]["abbreviation"], self.stored(self.aus_men.pk)),
+            ("AUM", "AUM"),
+        )
+        res = admin.update_team(self.aus_men.pk, abbreviation="")
+        self.assertEqual(
+            (res["team"]["abbreviation"], self.stored(self.aus_men.pk)),
+            (None, ""),
+        )
+
+    def test_get_team_and_list_teams_return_it(self):
+        self.aus_men.abbreviation = "AUM"
+        self.aus_men.save()
+        admin = self.admin()
+        self.assertEqual(admin.get_team(self.aus_men.pk)["team"]["abbreviation"], "AUM")
+        self.assertEqual(
+            {
+                entry["team"]["title"]: entry["team"]["abbreviation"]
+                for entry in admin.list_teams(division_id=self.mens.pk)["teams"]
+            },
+            {
+                "Australia": "AUM",
+                "New Zealand": None,
+                "England": None,
+                "France": None,
+            },
+        )
+
+
 @freeze_time(NOW)
 class ScoreboardTests(AdminFixtureMixin, TestCase):
     """The scoreboard fields of the admin forms, set and read through MCP (#681)."""
@@ -856,11 +1048,44 @@ class ScoreboardTests(AdminFixtureMixin, TestCase):
         self.assertEqual(competition["scoreboard_template"], SCOREBOARD_TEMPLATE)
         res = admin.update_competition(competition["id"], scoreboard_template="")
         self.assertEqual(res["competition"]["scoreboard_template"], None)
+        self.season.scoreboard_template = SCOREBOARD_TEMPLATE
+        self.season.save()
+        res = admin.update_competition(
+            self.competition.pk, scoreboard_template=SCOREBOARD_TEMPLATE
+        )
+        self.assertEqual(
+            (
+                _scoreboard_keys(res["competition"]),
+                [_scoreboard_keys(s) for s in res["competition"]["seasons"]],
+            ),
+            (
+                {"scoreboard_template": SCOREBOARD_TEMPLATE},
+                [{"has_scoreboard_template": True}],
+            ),
+        )
         self.assertToolError(
             NO_BOARD,
             admin.update_competition,
             competition["id"],
             scoreboard_template="<html></html>",
+        )
+
+    def test_list_competitions_says_only_whether_a_template_is_set(self):
+        self.competition.scoreboard_template = SCOREBOARD_TEMPLATE
+        self.competition.save()
+        competitions = {
+            c["id"]: c for c in self.admin().list_competitions()["competitions"]
+        }
+        nationals = competitions[self.competition.pk]
+        self.assertEqual(
+            (
+                _scoreboard_keys(nationals),
+                [_scoreboard_keys(s) for s in nationals["seasons"]],
+            ),
+            (
+                {"has_scoreboard_template": True},
+                [{"has_scoreboard_template": False}],
+            ),
         )
 
     def test_season_template(self):
@@ -989,11 +1214,14 @@ class ScoreboardTests(AdminFixtureMixin, TestCase):
                     d["period_minutes"],
                     d["break_minutes"],
                     d["period_name"],
-                    d["scoreboard_template"],
+                    _scoreboard_keys(d),
                 )
                 for d in res["divisions"]
             ],
-            [(2, 7, 2, None, None), (6, 7, 0, "Chukka", SCOREBOARD_TEMPLATE)],
+            [
+                (2, 7, 2, None, {"has_scoreboard_template": False}),
+                (6, 7, 0, "Chukka", {"has_scoreboard_template": True}),
+            ],
         )
 
     def test_stage_timing(self):
@@ -1063,10 +1291,13 @@ class ScoreboardTests(AdminFixtureMixin, TestCase):
         )
         self.assertEqual(
             [
-                (s["title"], s["period_minutes"], s["scoreboard_template"])
+                (s["title"], s["period_minutes"], _scoreboard_keys(s))
                 for s in res["stages"]
             ],
-            [("Finals", None, None), ("Grand Final", 10, SCOREBOARD_TEMPLATE)],
+            [
+                ("Finals", None, {"has_scoreboard_template": False}),
+                ("Grand Final", 10, {"has_scoreboard_template": True}),
+            ],
         )
 
     def test_match_timing(self):
@@ -1139,32 +1370,403 @@ class ScoreboardTests(AdminFixtureMixin, TestCase):
         self.mens.save()
         self.mens_finals.period_minutes = 25
         self.mens_finals.period_name = "Half"
+        self.mens_finals.scoreboard_template = SCOREBOARD_TEMPLATE
         self.mens_finals.save()
         self.venue.scoreboard_auto_start = False
         self.venue.save()
         res = self.admin().get_season(self.season.pk)
-        self.assertEqual(res["scoreboard_template"], SCOREBOARD_TEMPLATE)
+        self.assertEqual(
+            _scoreboard_keys(res), {"scoreboard_template": SCOREBOARD_TEMPLATE}
+        )
+        # A season lists many divisions and stages, so each only says whether
+        # it has a template of its own.
         mens = res["divisions"][0]
         self.assertEqual(
-            {name: mens[name] for name in (*NO_TIMING, "scoreboard_template")},
+            {name: mens[name] for name in NO_TIMING} | _scoreboard_keys(mens),
             {
                 **NO_TIMING,
                 "periods": 2,
                 "period_minutes": 20,
                 "break_minutes": 0,
-                "scoreboard_template": None,
+                "has_scoreboard_template": False,
             },
         )
         self.assertEqual(
             [
-                (s["title"], s["period_minutes"], s["period_name"])
+                (s["title"], s["period_minutes"], s["period_name"], _scoreboard_keys(s))
                 for s in mens["stages"]
             ],
-            [("Pool Stage", None, None), ("Finals", 25, "Half")],
+            [
+                ("Pool Stage", None, None, {"has_scoreboard_template": False}),
+                ("Finals", 25, "Half", {"has_scoreboard_template": True}),
+            ],
         )
         self.assertEqual(
             [(v["title"], v["scoreboard_auto_start"]) for v in res["venues"]],
             [("Nottingham", False)],
+        )
+
+
+OVERLAY_TEMPLATE = (
+    '<html><body><div class="frame">{% board %}{{ home.score }}-{{ away.score }}'
+    "{% endboard %}</div></body></html>"
+)
+NO_OVERLAY_BOARD = (
+    "Validation failed: overlay_template: Put {% board %} and {% endboard %} "
+    "around the part that changes while a match is played: the live updates "
+    "replace what is between them."
+)
+
+
+def _overlay_keys(record):
+    """The overlay template entries of an MCP record, text or boolean."""
+    return {
+        name: record[name]
+        for name in ("overlay_template", "has_overlay_template")
+        if name in record
+    }
+
+
+@freeze_time(NOW)
+class OverlayTemplateTests(AdminFixtureMixin, TestCase):
+    """
+    The overlay template of a competition, season, division or stage, set and
+    read through MCP like its scoreboard template.
+    """
+
+    def test_competition(self):
+        admin = self.admin()
+        competition = admin.create_competition(
+            title="Nationals 2027", overlay_template=OVERLAY_TEMPLATE
+        )["competition"]
+        self.assertEqual(
+            _overlay_keys(competition), {"overlay_template": OVERLAY_TEMPLATE}
+        )
+        res = admin.update_competition(competition["id"], overlay_template="")
+        self.assertEqual(_overlay_keys(res["competition"]), {"overlay_template": None})
+        self.season.overlay_template = OVERLAY_TEMPLATE
+        self.season.save()
+        res = admin.update_competition(
+            self.competition.pk, overlay_template=OVERLAY_TEMPLATE
+        )
+        self.assertEqual(
+            (
+                _overlay_keys(res["competition"]),
+                [_overlay_keys(s) for s in res["competition"]["seasons"]],
+            ),
+            (
+                {"overlay_template": OVERLAY_TEMPLATE},
+                [{"has_overlay_template": True}],
+            ),
+        )
+        self.assertToolError(
+            NO_OVERLAY_BOARD,
+            admin.update_competition,
+            competition["id"],
+            overlay_template="<html></html>",
+        )
+
+    def test_list_competitions_says_only_whether_a_template_is_set(self):
+        self.competition.overlay_template = OVERLAY_TEMPLATE
+        self.competition.save()
+        competitions = {
+            c["id"]: c for c in self.admin().list_competitions()["competitions"]
+        }
+        nationals = competitions[self.competition.pk]
+        self.assertEqual(
+            (
+                _overlay_keys(nationals),
+                [_overlay_keys(s) for s in nationals["seasons"]],
+            ),
+            (
+                {"has_overlay_template": True},
+                [{"has_overlay_template": False}],
+            ),
+        )
+
+    def test_season(self):
+        admin = self.admin()
+        season = admin.create_season(
+            self.competition.pk, title="2027", overlay_template=OVERLAY_TEMPLATE
+        )["season"]
+        self.assertEqual(_overlay_keys(season), {"overlay_template": OVERLAY_TEMPLATE})
+        res = admin.update_season(season["id"], overlay_template="")
+        self.assertEqual(_overlay_keys(res["season"]), {"overlay_template": None})
+        self.assertToolError(
+            NO_OVERLAY_BOARD,
+            admin.create_season,
+            self.competition.pk,
+            title="2028",
+            overlay_template="{{ home.score }}",
+        )
+
+    def test_division(self):
+        admin = self.admin()
+        division = admin.create_division(
+            self.season.pk,
+            title="Netball",
+            **LADDER,
+            overlay_template=OVERLAY_TEMPLATE,
+        )["division"]
+        self.assertEqual(
+            _overlay_keys(division), {"overlay_template": OVERLAY_TEMPLATE}
+        )
+        res = admin.update_division(division["id"], overlay_template="")
+        self.assertEqual(_overlay_keys(res["division"]), {"overlay_template": None})
+        self.assertToolError(
+            NO_OVERLAY_BOARD,
+            admin.update_division,
+            division["id"],
+            overlay_template="{{ home.score }}",
+        )
+
+    def test_create_divisions(self):
+        res = self.admin().create_divisions(
+            [
+                {"season_id": self.season.pk, "title": "Sevens", **LADDER},
+                {
+                    "season_id": self.season.pk,
+                    "title": "Polo",
+                    **LADDER,
+                    "overlay_template": OVERLAY_TEMPLATE,
+                },
+            ],
+            verbose=True,
+        )
+        self.assertEqual(
+            [(d["title"], _overlay_keys(d)) for d in res["divisions"]],
+            [
+                ("Sevens", {"has_overlay_template": False}),
+                ("Polo", {"has_overlay_template": True}),
+            ],
+        )
+
+    def test_stage(self):
+        admin = self.admin()
+        stage = admin.create_stage(
+            self.mens.pk, title="Grand Final", overlay_template=OVERLAY_TEMPLATE
+        )["stage"]
+        self.assertEqual(_overlay_keys(stage), {"overlay_template": OVERLAY_TEMPLATE})
+        res = admin.update_stage(stage["id"], overlay_template="")
+        self.assertEqual(_overlay_keys(res["stage"]), {"overlay_template": None})
+        self.assertToolError(
+            NO_OVERLAY_BOARD,
+            admin.update_stage,
+            stage["id"],
+            overlay_template="{{ home.score }}",
+        )
+
+    def test_create_stages(self):
+        res = self.admin().create_stages(
+            [
+                {"division_id": self.womens.pk, "title": "Finals"},
+                {
+                    "division_id": self.womens.pk,
+                    "title": "Grand Final",
+                    "overlay_template": OVERLAY_TEMPLATE,
+                },
+            ],
+            verbose=True,
+        )
+        self.assertEqual(
+            [(s["title"], _overlay_keys(s)) for s in res["stages"]],
+            [
+                ("Finals", {"has_overlay_template": False}),
+                ("Grand Final", {"has_overlay_template": True}),
+            ],
+        )
+
+    def test_get_season(self):
+        self.season.overlay_template = OVERLAY_TEMPLATE
+        self.season.save()
+        self.mens_finals.overlay_template = OVERLAY_TEMPLATE
+        self.mens_finals.save()
+        res = self.admin().get_season(self.season.pk)
+        mens = res["divisions"][0]
+        self.assertEqual(
+            (
+                _overlay_keys(res),
+                _overlay_keys(mens),
+                [(s["title"], _overlay_keys(s)) for s in mens["stages"]],
+            ),
+            (
+                {"overlay_template": OVERLAY_TEMPLATE},
+                {"has_overlay_template": False},
+                [
+                    ("Pool Stage", {"has_overlay_template": False}),
+                    ("Finals", {"has_overlay_template": True}),
+                ],
+            ),
+        )
+
+    def test_get_one(self):
+        self.competition.overlay_template = OVERLAY_TEMPLATE
+        self.competition.save()
+        self.mens.overlay_template = OVERLAY_TEMPLATE
+        self.mens.save()
+        self.mens_finals.overlay_template = OVERLAY_TEMPLATE
+        self.mens_finals.save()
+        admin = self.admin()
+        competition = admin.get_competition(self.competition.pk)["competition"]
+        division = admin.get_division(self.mens.pk)["division"]
+        stage = admin.get_stage(self.mens_finals.pk)["stage"]
+        self.assertEqual(
+            (
+                _overlay_keys(competition),
+                [(s["title"], _overlay_keys(s)) for s in competition["seasons"]],
+                _overlay_keys(division),
+                [(s["title"], _overlay_keys(s)) for s in division["stages"]],
+                _overlay_keys(stage),
+            ),
+            (
+                {"overlay_template": OVERLAY_TEMPLATE},
+                [("2026", {"has_overlay_template": False})],
+                {"overlay_template": OVERLAY_TEMPLATE},
+                [
+                    ("Pool Stage", {"has_overlay_template": False}),
+                    ("Finals", {"has_overlay_template": True}),
+                ],
+                {"overlay_template": OVERLAY_TEMPLATE},
+            ),
+        )
+
+
+@freeze_time(NOW)
+class ReadOneTests(AdminFixtureMixin, TestCase):
+    """
+    One competition, division or stage in full, so that a scoreboard template
+    can be read back; the records listed inside it only say whether they have
+    one.
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.competition.scoreboard_template = SCOREBOARD_TEMPLATE
+        cls.competition.save()
+        cls.mens.scoreboard_template = SCOREBOARD_TEMPLATE
+        cls.mens.period_minutes = 20
+        cls.mens.save()
+        cls.mens_finals.scoreboard_template = SCOREBOARD_TEMPLATE
+        cls.mens_finals.period_name = "Half"
+        cls.mens_finals.save()
+
+    def test_get_competition(self):
+        competition = self.admin().get_competition(self.competition.pk)["competition"]
+        self.assertEqual(
+            (
+                competition["title"],
+                _scoreboard_keys(competition),
+                [(s["title"], _scoreboard_keys(s)) for s in competition["seasons"]],
+            ),
+            (
+                "European Championships",
+                {"scoreboard_template": SCOREBOARD_TEMPLATE},
+                [("2026", {"has_scoreboard_template": False})],
+            ),
+        )
+
+    def test_get_competition_that_is_disabled(self):
+        disabled = factories.CompetitionFactory.create(title="Archive", enabled=False)
+        competition = self.admin().get_competition(disabled.pk)["competition"]
+        self.assertEqual(
+            (competition["title"], competition["enabled"]), ("Archive", False)
+        )
+
+    def test_get_division(self):
+        division = self.admin().get_division(self.mens.pk)["division"]
+        self.assertEqual(
+            (
+                division["title"],
+                {name: division[name] for name in NO_TIMING},
+                _scoreboard_keys(division),
+                [(s["title"], _scoreboard_keys(s)) for s in division["stages"]],
+            ),
+            (
+                "Men's Open",
+                {**NO_TIMING, "periods": 2, "period_minutes": 20, "break_minutes": 0},
+                {"scoreboard_template": SCOREBOARD_TEMPLATE},
+                [
+                    ("Pool Stage", {"has_scoreboard_template": False}),
+                    ("Finals", {"has_scoreboard_template": True}),
+                ],
+            ),
+        )
+
+    def test_get_division_that_is_a_draft(self):
+        division = self.admin().get_division(self.mixed.pk)["division"]
+        self.assertEqual((division["title"], division["draft"]), ("Mixed Open", True))
+
+    def test_get_stage(self):
+        stage = self.admin().get_stage(self.mens_finals.pk)["stage"]
+        self.assertEqual(
+            (
+                stage["title"],
+                stage["division"]["title"],
+                {name: stage[name] for name in NO_TIMING},
+                _scoreboard_keys(stage),
+            ),
+            (
+                "Finals",
+                "Men's Open",
+                {**NO_TIMING, "period_name": "Half"},
+                {"scoreboard_template": SCOREBOARD_TEMPLATE},
+            ),
+        )
+
+    def test_not_found(self):
+        admin = self.admin()
+        for message, tool in (
+            ("Competition 0 was not found.", admin.get_competition),
+            ("Division 0 was not found.", admin.get_division),
+            ("Stage 0 was not found.", admin.get_stage),
+        ):
+            with self.subTest(tool=tool.__name__):
+                self.assertToolError(message, tool, 0)
+
+    def test_staff_without_permission_is_refused(self):
+        admin = self.admin(self.staff)
+        for message, tool, pk in (
+            (
+                "Permission denied: change competition requires the "
+                "competition.change_competition permission for this competition.",
+                admin.get_competition,
+                self.competition.pk,
+            ),
+            (
+                "Permission denied: change division requires the "
+                "competition.change_division permission for this division.",
+                admin.get_division,
+                self.mens.pk,
+            ),
+            (
+                "Permission denied: change stage requires the "
+                "competition.change_stage permission for this stage.",
+                admin.get_stage,
+                self.mens_finals.pk,
+            ),
+        ):
+            with self.subTest(tool=tool.__name__):
+                self.assertToolError(message, tool, pk)
+
+    def test_object_permission(self):
+        assign_perm("change_competition", self.staff, self.competition)
+        assign_perm("change_division", self.staff, self.mens)
+        assign_perm("change_stage", self.staff, self.mens_finals)
+        admin = self.admin(self.staff)
+        self.assertEqual(
+            (
+                admin.get_competition(self.competition.pk)["competition"]["title"],
+                admin.get_division(self.mens.pk)["division"]["title"],
+                admin.get_stage(self.mens_finals.pk)["stage"]["title"],
+            ),
+            ("European Championships", "Men's Open", "Finals"),
+        )
+        self.assertToolError(
+            "Permission denied: change division requires the "
+            "competition.change_division permission for this division.",
+            admin.get_division,
+            self.womens.pk,
         )
 
 
@@ -3162,6 +3764,25 @@ class AdminMCPHTTPTests(AdminFixtureMixin, TestCase):
         self.send("tools/list")
         self.assert_http_403_forbidden()
         self.assertEqual(self.last_response.json()["error"], "forbidden")
+
+    def test_discover_does_not_offer_listen(self):
+        """
+        The view refuses ``subscriptions/listen``, so ``server/discover``
+        offers no list changes or subscriptions to listen for (issue #710).
+        """
+        self.login(self.staff)
+        request = modern_request("server/discover")
+        self.send(
+            request["method"],
+            request["params"],
+            id=request["id"],
+            headers=modern_headers(request["method"]),
+        )
+        self.assert_http_200_ok()
+        self.assertEqual(
+            listen_capabilities(self.last_response.json()["result"]["capabilities"]),
+            NO_LISTEN_CAPABILITIES,
+        )
 
     def test_tools_list(self):
         self.login(self.superuser)
