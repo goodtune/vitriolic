@@ -11,6 +11,7 @@ the only error the undecided-team form shows (#506).
 """
 
 import datetime
+import logging
 from unittest.mock import PropertyMock, patch
 
 from django.test import SimpleTestCase
@@ -53,6 +54,40 @@ class UndecidedTeamDisplayTests(SimpleTestCase):
                 "tournamentcontrol.competition.utils", level="WARNING"
             ):
                 self.assertEqual(team.title, "P1")
+
+    def test_invalid_formula_displays_formula_without_logging(self):
+        team = UndecidedTeam(stage=Stage(title="Pool"), formula="bogus")
+        with self.assertNoLogs("tournamentcontrol.competition", level="DEBUG"):
+            self.assertEqual(str(team), "bogus")
+            self.assertEqual(repr(team), "<UndecidedTeam: bogus>")
+
+    def test_logging_handler_can_render_placeholder(self):
+        # A handler formatting a record that carries the placeholder must
+        # not log again while rendering it (#739).
+        team = UndecidedTeam(stage=Stage(title="Pool"), formula="P1")
+        rendered = []
+
+        class RenderingHandler(logging.Handler):
+            def emit(self, record):
+                rendered.append(self.format(record))
+
+        handler = RenderingHandler()
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        record = logging.LogRecord(
+            name="test",
+            level=logging.ERROR,
+            pathname=__file__,
+            lineno=0,
+            msg="could not resolve %s",
+            args=(team,),
+            exc_info=None,
+        )
+        with patch.object(
+            Stage, "_title_comes_after", new_callable=PropertyMock, return_value=None
+        ):
+            with self.assertNoLogs("tournamentcontrol.competition", level="DEBUG"):
+                handler.handle(record)
+        self.assertEqual(rendered, ["could not resolve P1"])
 
 
 class FirstStageMixin:
