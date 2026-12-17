@@ -24,7 +24,11 @@ from icalendar import Calendar, Event, vUri
 from touchtechnology.admin.shells import ShellTemplatesMixin
 from touchtechnology.admin.sites import site as admin_site
 from touchtechnology.common.sites import Application
-from tournamentcontrol.competition.decorators import competition_by_slug_m
+from tournamentcontrol.competition.compops.scoreboard import live_events
+from tournamentcontrol.competition.decorators import (
+    competition_by_slug_m,
+    visible_divisions,
+)
 from tournamentcontrol.competition.forms import (
     ConfigurationForm,
     DivisionTournamentScheduleForm,
@@ -32,12 +36,14 @@ from tournamentcontrol.competition.forms import (
 )
 from tournamentcontrol.competition.models import (
     Competition,
+    Division,
     Ground,
     Match,
     Season,
     Team,
     Venue,
 )
+from tournamentcontrol.competition.query import can_preview, may_preview
 from tournamentcontrol.competition.utils import (
     matches_timeline,
     team_needs_progressing,
@@ -109,7 +115,7 @@ class CompetitionSite(Application):
         # store the node for future reference
         self.node = kwargs.get("node")
         super().__init__(name=name, app_name=app_name, **kwargs)
-        self._competitions = Competition.objects.filter(enabled=True)
+        self._competitions = Competition.objects.public()
         if "competition" in kwargs and kwargs["competition"]:
             self._competitions = self._competitions.filter(slug=kwargs["competition"])
 
@@ -229,7 +235,7 @@ class CompetitionSite(Application):
 
     @property
     def competitions(self):
-        seasons = Season.objects.navigation()
+        seasons = Season.objects.navigation().public()
         return self._competitions.prefetch_related(Prefetch("seasons", seasons))
 
     def index(self, request, **kwargs):
@@ -298,7 +304,7 @@ class CompetitionSite(Application):
                 "play_at",
             )
             .exclude(videos__isnull=True)
-            .filter(stage__division__season=season)
+            .filter(stage__division__in=visible_divisions(request, season))
             .order_by("datetime", "play_at")
         )
         return self.generic_list(
@@ -513,12 +519,14 @@ class CompetitionSite(Application):
         # the match table) produced pathological query plans on large
         # production datasets; the related objects are fetched with a
         # handful of flat prefetch queries instead.
+        divisions = visible_divisions(request, season)
+
         team_qs = Team.objects.select_related("club", "division")
         matches = (
             season.matches.exclude(is_bye=True)
             # matches without a scheduled date cannot appear in a
             # day-by-day navigator
-            .filter(date__isnull=False, stage__division__draft=False)
+            .filter(date__isnull=False, stage__division__in=divisions)
             .select_related(None)
             .select_related("play_at", "stage__division", "stage_group")
             # never drag live-stream thumbnail blobs out of the database
@@ -536,15 +544,13 @@ class CompetitionSite(Application):
             .order_by("date", "time", "play_at__ground__order", "pk")
         )
 
-        divisions = season.divisions.public()
-
         division = None
         division_slug = request.GET.get("division")
         if division_slug:
             division = get_object_or_404(divisions, slug=division_slug)
             matches = matches.filter(stage__division=division)
 
-        teams = Team.objects.filter(division__season=season, division__draft=False)
+        teams = Team.objects.filter(division__in=divisions)
         if division is not None:
             teams = teams.filter(division=division)
         team_choices = (
@@ -682,7 +688,7 @@ class CompetitionSite(Application):
         """
         if not season.enable_experimental_views:
             raise Http404("Experimental views are not enabled for this season.")
-        if division.draft:
+        if division.draft and not can_preview(request.user, division):
             raise Http404("Division is not visible in the front-end.")
 
         timeline = matches_timeline(team.matches_by_date())
@@ -732,14 +738,15 @@ class CompetitionSite(Application):
         )
         return self.render(request, templates, context)
 
-    def _place_context(self, matches, day=None):
+    def _place_context(self, matches, divisions, day=None):
         """
         Build the shared context for the venue and ground views: the days
-        on which the place hosts public matches, and those matches grouped
-        by day — narrowed to ``day`` when one is selected.
+        on which the place hosts matches of ``divisions`` (those the user
+        may see), and those matches grouped by day — narrowed to ``day``
+        when one is selected.
         """
         matches = matches.exclude(is_bye=True).filter(
-            date__isnull=False, stage__division__draft=False
+            date__isnull=False, stage__division__in=divisions
         )
 
         dates = list(matches.dates("date", "day"))
@@ -789,7 +796,7 @@ class CompetitionSite(Application):
         matches = season.matches.filter(
             Q(play_at=venue) | Q(play_at__ground__venue=venue)
         )
-        context = self._place_context(matches, date)
+        context = self._place_context(matches, visible_divisions(request, season), date)
         context.update(extra_context)
 
         templates = self.template_path(
@@ -814,7 +821,7 @@ class CompetitionSite(Application):
         optionally for a single day.
         """
         matches = season.matches.filter(play_at=ground)
-        context = self._place_context(matches, date)
+        context = self._place_context(matches, visible_divisions(request, season), date)
         context.update(extra_context)
 
         templates = self.template_path(
@@ -873,10 +880,20 @@ class CompetitionSite(Application):
             "stage__division__season__competition__slug",
         )
 
-        # Remove any matches that are part of a draft division unless being
-        # viewed by a superuser.
-        if not request.user.is_superuser:
-            matches = matches.exclude(stage__division__draft=True)
+        # Leave out the matches of a draft division, unless the user may
+        # preview it. A disabled season or a draft division asked for by its
+        # address was already refused, or marked a preview, by the decorator.
+        matches = matches.filter(stage__division__in=visible_divisions(request, season))
+
+        # A previewer's feed is never stored where it could be served to
+        # anyone else: neither one that shows something hidden, nor any feed
+        # of a user who may preview every season or division.
+        preview = getattr(request, "competition_preview", False) or (
+            may_preview(request.user)
+            and (
+                can_preview(request.user, Season) or can_preview(request.user, Division)
+            )
+        )
 
         # A feed whose last match finished some time ago is archived: it will
         # not change again, so it can be cached for a long time. An empty feed
@@ -887,17 +904,16 @@ class CompetitionSite(Application):
             and last_match + CALENDAR_ARCHIVE_AFTER < timezone.now()
         )
 
-        # The rendered archived feed is shared by everyone except superusers,
-        # who see draft divisions. It names the host in its links, so the key
-        # does too.
+        # The rendered archived feed is shared by everyone who may not
+        # preview. It names the host in its links, so the key does too.
         render_key = None
-        if archived and not request.user.is_superuser:
+        if archived and not may_preview(request.user):
             identity = f"{request.get_host()}|{request.path}"
             digest = hashlib.sha256(identity.encode()).hexdigest()
             render_key = f"competition.calendar.{digest}"
             body = cache.get(render_key)
             if body is not None:
-                return self._calendar_response(request, body, archived)
+                return self._calendar_response(body, archived, preview)
 
         cal = Calendar()
         cal.add("prodid", f"-//Tournament Control//{request.get_host()}//")
@@ -991,18 +1007,18 @@ class CompetitionSite(Application):
         body = cal.to_ical()
         if render_key is not None:
             cache.set(render_key, body, CALENDAR_ARCHIVE_RENDER_TTL)
-        return self._calendar_response(request, body, archived)
+        return self._calendar_response(body, archived, preview)
 
-    def _calendar_response(self, request, body, archived):
+    def _calendar_response(self, body, archived, preview):
         # For development server turn back plain text to make debugging easier
         content_type = "text/plain" if settings.DEBUG else "text/calendar"
         response = HttpResponse(body, content_type=content_type)
 
-        # Superusers see draft divisions, so their feed must never be stored
-        # where it could be served to anyone else. Varying on Cookie keeps a
-        # cached public feed from being served to a signed-in superuser.
+        # A preview must never be stored where it could be served to anyone
+        # else. Varying on Cookie keeps a cached public feed from being served
+        # to a signed-in previewer.
         patch_vary_headers(response, ["Cookie"])
-        if request.user.is_superuser:
+        if preview:
             patch_cache_control(response, private=True)
         else:
             ttl = CALENDAR_ARCHIVE_CACHE_TTL if archived else CALENDAR_CACHE_TTL
@@ -1024,6 +1040,26 @@ class CompetitionSite(Application):
         templates = self.template_path(
             "match.html", competition.slug, season.slug, division.slug
         )
+        # While the match is played the page shows its live score, kept up to
+        # date by Tournament Ops' event stream where it is mounted (it needs
+        # ASGI); elsewhere the page shows the live score as it was rendered.
+        # A match of a hidden season or division is not followed live.
+        extra_context["in_progress"] = (
+            Match.objects.filter(pk=match.pk).public().in_progress().exists()
+        )
+        if extra_context["in_progress"]:
+            extra_context["live_events"] = live_events(match)
+            try:
+                extra_context["live_url"] = reverse(
+                    "compops:match-live",
+                    kwargs={
+                        "competition": competition.slug,
+                        "season": season.slug,
+                        "match_pk": match.pk,
+                    },
+                )
+            except NoReverseMatch:
+                extra_context["live_url"] = None
         return self.generic_detail(
             request,
             division.matches,
@@ -1101,7 +1137,7 @@ class MultiCompetitionSite(CompetitionSite):
     def __init__(self, name="competition", app_name="competition", **kwargs):
         self.node = kwargs.get("node")  # store the node for future reference
         super().__init__(name=name, app_name=app_name, **kwargs)
-        self._competitions = Competition.objects.filter(enabled=True)
+        self._competitions = Competition.objects.public()
         if "competition" in kwargs:
             q = functools.reduce(or_, [Q(slug=slug) for slug in kwargs["competition"]])
             self._competitions = self._competitions.filter(q)
