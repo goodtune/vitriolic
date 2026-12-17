@@ -1,3 +1,6 @@
+import sys
+from contextlib import nullcontext
+from types import ModuleType
 from unittest import mock
 
 from django.conf.urls.i18n import is_language_prefix_patterns_used
@@ -11,8 +14,12 @@ from test_plus.test import TestCase
 from touchtechnology.admin.tests.tenancy import as_tenant, schema_context
 from touchtechnology.common.models import SitemapNode
 from touchtechnology.common.tests.factories import UserFactory
+from touchtechnology.content.middleware import SitemapNodeMiddleware
 from touchtechnology.content.models import Page, PageContent
-from touchtechnology.content.utils import DEHYDRATED_URLPATTERNS_KEY
+from touchtechnology.content.utils import (
+    DEHYDRATED_URLPATTERNS_KEY,
+    urlpatterns_cache_key,
+)
 
 # The project's own cache could be a dummy that keeps nothing, which hides a
 # cached URL tree that is never thrown away, so these tests use a real one.
@@ -75,7 +82,7 @@ class SitemapNodeMiddlewareLocaleMemoryLeakTest(TestCase):
         # The URL patterns for the sitemap are cached between requests, and
         # the database is rolled back when the class finishes, so do not leave
         # nodes behind for the next test class to find.
-        cls.addClassCleanup(cache.delete, DEHYDRATED_URLPATTERNS_KEY)
+        cls.addClassCleanup(cache.delete, urlpatterns_cache_key())
 
         home = SitemapNode.objects.create(title="Home", slug="home")
         page = Page.objects.create()
@@ -142,7 +149,7 @@ class SitemapNodeRestrictToGroupsTests(TestCase):
         # The URL patterns for the sitemap are cached between requests, and
         # the database is rolled back when the class finishes, so do not leave
         # nodes behind for the next test class to find.
-        cls.addClassCleanup(cache.delete, DEHYDRATED_URLPATTERNS_KEY)
+        cls.addClassCleanup(cache.delete, urlpatterns_cache_key())
 
         cls.group = Group.objects.create(name="Members")
 
@@ -354,3 +361,215 @@ class TenantUrlpatternsCacheTests(UrlpatternsCacheTestMixin, TestCase):
             self.get(url)
 
         self.assert_http_404_not_found()
+
+
+def plant_unreadable_tree(version=None):
+    """
+    Cache a value under the URL tree's key that cannot be unpickled, as a tree
+    pickled by code that has since changed: its class's module is gone.
+    """
+    module = ModuleType("touchtechnology_removed_site")
+    sys.modules[module.__name__] = module
+
+    class RemovedSite:
+        pass
+
+    RemovedSite.__module__ = module.__name__
+    RemovedSite.__qualname__ = "RemovedSite"
+    module.RemovedSite = RemovedSite
+    try:
+        cache.set(urlpatterns_cache_key(), [RemovedSite()], version=version)
+    finally:
+        del sys.modules[module.__name__]
+
+
+@override_settings(CACHES=URLPATTERNS_CACHES)
+class UnreadableUrlpatternsCacheTests(UrlpatternsCacheTestMixin, TestCase):
+    """
+    A cached URL tree that cannot be read is thrown away and built again, so
+    the request is served.
+    """
+
+    def assertTreeRebuilt(self):
+        tree = cache.get(urlpatterns_cache_key())
+        nodes = [pattern["kwargs"].get("node") for pattern in tree]
+        self.assertIn(self.home, nodes)
+
+    def test_unreadable_tree_is_rebuilt(self):
+        plant_unreadable_tree()
+        with self.assertRaises(ModuleNotFoundError):
+            cache.get(urlpatterns_cache_key())
+
+        with self.assertLogs("touchtechnology.content.middleware", "WARNING") as logs:
+            self.get(self.home_url)
+
+        self.assert_http_200_ok()
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn(urlpatterns_cache_key(), logs.output[0])
+        self.assertTreeRebuilt()
+
+    def test_unreadable_tree_is_deleted(self):
+        real_delete = cache.delete
+        with (
+            mock.patch.object(
+                cache, "get", side_effect=AttributeError("Can't get attribute")
+            ),
+            mock.patch.object(cache, "delete", wraps=real_delete) as delete,
+            self.assertLogs("touchtechnology.content.middleware", "WARNING"),
+        ):
+            self.get(self.home_url)
+
+        self.assert_http_200_ok()
+        delete.assert_called_once_with(urlpatterns_cache_key(), version=None)
+
+    def test_error_from_delete_is_ignored(self):
+        plant_unreadable_tree()
+
+        with (
+            mock.patch.object(cache, "delete", side_effect=ValueError("bad")),
+            self.assertLogs("touchtechnology.content.middleware", "WARNING"),
+        ):
+            self.get(self.home_url)
+
+        self.assert_http_200_ok()
+        self.assertTreeRebuilt()
+
+
+# Stand-ins for cache clients' outage errors, so the tests do not need them.
+class ConnectionInterrupted(Exception):
+    """As django-redis raises, with the client's error as its cause."""
+
+
+class RedisError(Exception):
+    pass
+
+
+class RedisConnectionError(RedisError):
+    """As redis-py's ConnectionError, which is not the builtin one."""
+
+
+RedisConnectionError.__name__ = "ConnectionError"
+
+
+class RedisTimeoutError(RedisError):
+    """As redis-py's TimeoutError, which is not the builtin one."""
+
+
+RedisTimeoutError.__name__ = "TimeoutError"
+
+
+def caused_by(cause):
+    try:
+        raise ConnectionInterrupted("Redis error") from cause
+    except ConnectionInterrupted as exc:
+        return exc
+
+
+def wrapped_cause(cause):
+    # A wrapper whose own name says nothing, so only its cause marks it.
+    try:
+        raise RuntimeError("cache failed") from cause
+    except RuntimeError as exc:
+        return exc
+
+
+class CacheOutageTests(TestCase):
+    """
+    When the cache server cannot be reached, the error is raised straight
+    away: the tree could not be stored, and each further call to the cache
+    would wait for its own timeout.
+    """
+
+    def assertOutageRaised(self, error):
+        with (
+            mock.patch("touchtechnology.content.middleware.cache") as fake,
+            self.assertNoLogs("touchtechnology.content.middleware", "WARNING"),
+        ):
+            fake.get.side_effect = error
+            with self.assertRaises(type(error)) as raised:
+                SitemapNodeMiddleware.dehydrated_urlpatterns()
+
+        self.assertIs(raised.exception, error)
+        fake.get.assert_called_once()
+        fake.delete.assert_not_called()
+        fake.set.assert_not_called()
+
+    def test_outage_errors_are_raised(self):
+        errors = {
+            "builtin ConnectionError": ConnectionError("refused"),
+            "builtin TimeoutError": TimeoutError("timed out"),
+            "socket error": ConnectionRefusedError("refused"),
+            "ConnectionInterrupted": ConnectionInterrupted("Redis error"),
+            "client ConnectionError": RedisConnectionError("refused"),
+            "client TimeoutError": RedisTimeoutError("timed out"),
+            "subclass of client ConnectionError": type(
+                "AuthenticationError", (RedisConnectionError,), {}
+            )("denied"),
+            "caused by builtin ConnectionError": wrapped_cause(ConnectionError()),
+            "caused by builtin TimeoutError": wrapped_cause(TimeoutError()),
+            "caused by client ConnectionError": wrapped_cause(RedisConnectionError()),
+            "caused by client TimeoutError": wrapped_cause(RedisTimeoutError()),
+            "ConnectionInterrupted caused by client error": caused_by(
+                RedisTimeoutError()
+            ),
+        }
+        for name, error in errors.items():
+            with self.subTest(name):
+                self.assertOutageRaised(error)
+
+
+@override_settings(CACHES=URLPATTERNS_CACHES)
+class UrlpatternsCacheKeyTests(UrlpatternsCacheTestMixin, TestCase):
+    """
+    The tree is cached under a key that carries the installed version of the
+    library, and saving, moving or deleting a node deletes that entry.
+    """
+
+    version = None
+
+    def tenant(self):
+        return nullcontext()
+
+    def assertTreeDeleted(self, change):
+        with self.tenant():
+            cache.set(urlpatterns_cache_key(), ["tree"], version=self.version)
+            change()
+            self.assertIsNone(cache.get(urlpatterns_cache_key(), version=self.version))
+
+    def test_key_carries_the_library_version(self):
+        with mock.patch("touchtechnology.content.utils.VITRIOLIC_VERSION", "9.8.7b6"):
+            self.assertEqual(
+                urlpatterns_cache_key(), f"{DEHYDRATED_URLPATTERNS_KEY}:9.8.7b6"
+            )
+
+    def test_request_caches_tree_under_the_key(self):
+        with self.tenant():
+            self.get(self.home_url)
+            self.assertIsNotNone(
+                cache.get(urlpatterns_cache_key(), version=self.version)
+            )
+            self.assertIsNone(
+                cache.get(DEHYDRATED_URLPATTERNS_KEY, version=self.version)
+            )
+
+    def test_save_deletes_the_tree(self):
+        self.assertTreeDeleted(lambda: self.add_folder("archive"))
+
+    def test_move_deletes_the_tree(self):
+        with self.tenant():
+            self.add_folder("first")
+            second = self.add_folder("second")
+        self.assertTreeDeleted(second.move_up)
+
+    def test_delete_deletes_the_tree(self):
+        with self.tenant():
+            folder = self.add_folder("archive")
+        self.assertTreeDeleted(folder.delete)
+
+
+@as_tenant
+class TenantUrlpatternsCacheKeyTests(UrlpatternsCacheKeyTests):
+    version = "alpha"
+
+    def tenant(self):
+        return schema_context(self.version)
