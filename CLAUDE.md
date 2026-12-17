@@ -50,6 +50,12 @@ This is a Django-based repository providing reusable applications for sporting c
 - Run `tox -e <env> -- tournamentcontrol.competition.tests.test_competition_admin.GoodViewTests.test_competition` to run a specific test.
 - You can combine various fragments, but always use the full dotted address (for example `package.module.Class.test_method`) and never a path (such as `package/module.py::Class::test_method`).
 
+## Writing migrations
+
+- A deploy runs old and new code against one database for a while, and old code leaves a new column out of its `INSERT`
+- A new column must be nullable (`null=True`) or carry `db_default=`; `test_migration_safety` enforces it (see `docs/migrations.md`)
+- Remove a column over two releases: one that stops reading and writing it (nullable or with `db_default=` if old code still inserts without it), then a later one that drops it
+
 ## Important reminders
 
 - Follow existing code patterns and Django idioms

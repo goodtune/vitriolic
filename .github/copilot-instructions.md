@@ -58,6 +58,16 @@ This is a Python based repository, it provides a Django reusable application tha
     - A view that does not end in a `generic_*` view checks with `guardian.utils.get_40x_or_None`, as `_confirm_youtube_destroyed` in `tournamentcontrol/competition/admin.py` does
     - CompOps views use `staff_required` and the checks in `tournamentcontrol/competition/compops/permissions.py`
 
+## Writing migrations
+
+A deploy runs old and new code against one database for a while: extra workers upgraded after the web tier, old instances serving after a pre-deploy `migrate`, a rollback.
+Old code leaves a new column out of its `INSERT`, so the database has to supply a value.
+See `docs/migrations.md`.
+
+- **New columns**: a new column must be nullable (`null=True`) or carry `db_default=`; `default=` alone is dropped from the column after the existing rows are filled
+- **Guard test**: `tournamentcontrol/competition/tests/test_migration_safety.py` fails on a new `AddField` that breaks this; never add a migration to its exemptions without a reviewer agreeing
+- **Removing a column**: take two releases, one that stops reading and writing it (nullable or with `db_default=` if old code still inserts without it), then a later one that drops it
+
 ## Test writing best practices
 
 ### Assertion guidelines
