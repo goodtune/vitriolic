@@ -340,6 +340,24 @@ class SeasonClubsTests(VisibilityFixture):
                 self.assertEqual(clubs, {"dragons": 2, "secret": 1})
                 self.assertPreview(response)
 
+    def test_draft_clubs_mark_the_season_page_a_preview(self):
+        # A previewer sees the draft division's clubs, and the response
+        # is marked a preview (Cache-Control: private, Vary: Cookie), so
+        # a whole-site cache cannot store it and serve it to the public.
+        # The public neither sees the club nor gets a preview response.
+        self.add_club("Secret Club", "secret", self.division)
+        self.hide("division")
+
+        response, clubs = self.clubs_for("anonymous")
+        self.assertEqual(clubs, {"dragons": 1})
+        self.assertNotIn("Secret Club", response.content.decode())
+        self.assertNotPreview(response)
+
+        response, clubs = self.clubs_for("division_editor")
+        self.assertEqual(clubs, {"dragons": 2, "secret": 1})
+        self.assertIn("Secret Club", response.content.decode())
+        self.assertPreview(response)
+
     def test_clubs_are_ordered_and_other_seasons_are_left_out(self):
         Club.objects.filter(pk=self.club.pk).update(title="Zebra")
         division = self.public_division()

@@ -457,10 +457,13 @@ def competition_by_slug(f, *a, **kw):
                 # List of clubs participating in this season, through a
                 # division the user may see: a club whose only teams are
                 # in a draft division would otherwise reveal the draw
-                # being prepared. Each club carries its team_count in
-                # those same divisions, and the list is ordered by title
-                # (case-insensitively, slug breaking ties), all in the
-                # one query that reads the list.
+                # being prepared. visible_divisions() marks the response
+                # a preview when a draft division is among them, so a
+                # previewer's club list is never stored by a shared
+                # cache and served to the public. Each club carries its
+                # team_count in those same divisions, and the list is
+                # ordered by title (case-insensitively, slug breaking
+                # ties), all in the one query that reads the list.
                 divisions = visible_divisions(request, season)
                 kwargs["clubs"] = (
                     competition.clubs.filter(teams__division__in=divisions)
