@@ -11,11 +11,15 @@ the only error the undecided-team form shows (#506).
 """
 
 import datetime
+import logging
+from unittest.mock import PropertyMock, patch
 
+from django.test import SimpleTestCase
 from test_plus import TestCase
 
 from touchtechnology.admin.tests.shells import IconMixin, per_shell
 from touchtechnology.common.tests.factories import SuperUserFactory
+from tournamentcontrol.competition import utils
 from tournamentcontrol.competition.draw.schemas import (
     DivisionStructure,
     PoolFixture,
@@ -26,8 +30,79 @@ from tournamentcontrol.competition.forms import (
     DrawGenerationForm,
     UndecidedTeamForm,
 )
-from tournamentcontrol.competition.models import UndecidedTeam
+from tournamentcontrol.competition.models import Stage, UndecidedTeam
 from tournamentcontrol.competition.tests import factories
+
+
+class UndecidedTeamDisplayTests(SimpleTestCase):
+    def test_placeholder_without_formula_displays_without_logging(self):
+        for label, expected in (("", "Undecided team"), ("Host", "Host")):
+            with self.subTest(label=label):
+                team = UndecidedTeam(label=label)
+                with self.assertNoLogs("tournamentcontrol.competition", level="DEBUG"):
+                    self.assertEqual(str(team), expected)
+                    self.assertEqual(repr(team), f"<UndecidedTeam: {expected}>")
+
+    def test_unavailable_stage_displays_formula_without_logging(self):
+        team = UndecidedTeam(stage=Stage(title="Pool"), formula="P1")
+        with patch.object(
+            Stage, "_title_comes_after", new_callable=PropertyMock, return_value=None
+        ):
+            # Check calls regardless of the test runner's logging configuration.
+            with patch.object(utils, "logger", autospec=True) as logger:
+                self.assertEqual(str(team), "P1")
+                self.assertEqual(repr(team), "<UndecidedTeam: P1>")
+                self.assertEqual(logger.mock_calls, [])
+                self.assertEqual(team.title, "P1")
+                logger.warning.assert_called_once()
+
+    def test_invalid_formula_displays_formula_without_logging(self):
+        team = UndecidedTeam(stage=Stage(title="Pool"), formula="bogus")
+        with self.assertNoLogs("tournamentcontrol.competition", level="DEBUG"):
+            self.assertEqual(str(team), "bogus")
+            self.assertEqual(repr(team), "<UndecidedTeam: bogus>")
+
+    def test_logging_handler_can_render_placeholder(self):
+        # A handler formatting a record that carries the placeholder must
+        # not log again while rendering it (#739).
+        team = UndecidedTeam(stage=Stage(title="Pool"), formula="P1")
+        rendered = []
+
+        class RenderingHandler(logging.Handler):
+            def emit(self, record):
+                rendered.append(self.format(record))
+
+        handler = RenderingHandler()
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        record = logging.LogRecord(
+            name="test",
+            level=logging.ERROR,
+            pathname=__file__,
+            lineno=0,
+            msg="could not resolve %s",
+            args=(team,),
+            exc_info=None,
+        )
+        with patch.object(
+            Stage, "_title_comes_after", new_callable=PropertyMock, return_value=None
+        ):
+            with self.assertNoLogs("tournamentcontrol.competition", level="DEBUG"):
+                handler.handle(record)
+        self.assertEqual(rendered, ["could not resolve P1"])
+
+    def test_placeholder_without_stage_displays_formula_without_logging(self):
+        # An unsaved placeholder may not have its stage (or division) yet;
+        # rendering it must still neither raise nor log (#739).
+        team = UndecidedTeam(formula="P1")
+        with self.assertNoLogs("tournamentcontrol.competition", level="DEBUG"):
+            self.assertEqual(str(team), "P1")
+            self.assertEqual(repr(team), "<UndecidedTeam: P1>")
+
+    def test_invalid_formula_title_is_formula(self):
+        team = UndecidedTeam(stage=Stage(title="Pool"), formula="bogus")
+        with patch.object(utils, "logger", autospec=True) as logger:
+            self.assertEqual(team.title, "bogus")
+            logger.exception.assert_called_once_with("Formula %r is invalid", "bogus")
 
 
 class FirstStageMixin:
@@ -406,6 +481,14 @@ class FirstStagePositionAdminTests(IconMixin, FirstStageMixin, TestCase):
     def post_undecided_team(self, stage, formula):
         url = UndecidedTeam(stage=stage).url_names["add"]
         self.post(url.url_name, *url.args, data={"formula": formula, "label": ""})
+
+    def test_can_open_add_undecided_team_with_existing_labelled_placeholder(self):
+        factories.UndecidedTeamFactory.create(
+            stage=self.finals, label="Host", formula=""
+        )
+        url = UndecidedTeam(stage=self.finals).url_names["add"]
+        self.get_check_200(url.url_name, *url.args)
+        self.assertEqual(self.get_context("form").instance.stage, self.finals)
 
     def test_undecided_team_position_on_the_first_stage_is_refused(self):
         for formula in ("P1", "G1P2"):
