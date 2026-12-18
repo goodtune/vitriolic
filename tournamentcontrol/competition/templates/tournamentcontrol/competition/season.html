@@ -51,7 +51,7 @@
 	{% endblock %}
 
 	{% block clubs %}
-		{% if clubs.count %}
+		{% if clubs %}
 			<h2>{% block clubs-label %}{% trans "Clubs" %}{% endblock %}</h2>
 
 			<ul id="clubs">
@@ -59,7 +59,7 @@
 					{% url application.name|add:":club" competition=competition.slug season=season.slug club=club.slug as url1 %}
 					{% url application.name|add:":club" season=season.slug club=club.slug as url2 %}
 					{% url application.name|add:":club" club=club.slug as url3 %}
-					<li class="team {{ club.slug|cssify }}"><a href="{{ url1|default:url2|default:url3 }}">{% trans club.title %}</a></li>
+					<li class="team {{ club.slug|cssify }}"><a href="{{ url1|default:url2|default:url3 }}">{% trans club.title %}</a> ({% blocktrans count counter=club.team_count %}{{ counter }} team{% plural %}{{ counter }} teams{% endblocktrans %})</li>
 				{% endfor %}
 			</ul>
 		{% endif %}

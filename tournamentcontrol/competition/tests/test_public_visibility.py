@@ -10,12 +10,14 @@ from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import AnonymousUser, Permission
 from django.core.cache import cache
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from guardian.shortcuts import assign_perm
 from PIL import Image
 from test_plus import TestCase
 
-from tournamentcontrol.competition.models import Competition, Division, Season
+from tournamentcontrol.competition.models import Club, Competition, Division, Season
 from tournamentcontrol.competition.query import can_preview
 from tournamentcontrol.competition.tests import factories
 
@@ -297,6 +299,98 @@ class PublicPageTests(VisibilityFixture):
         self.assertPreview(self.last_response)
         self.get("competition:season-thumbnail", **SEASON)
         self.assert_http_404_not_found()
+
+
+@override_settings(ROOT_URLCONF="tournamentcontrol.competition.tests.urls")
+class SeasonClubsTests(VisibilityFixture):
+    """
+    The season page's ``clubs`` list (#730): only clubs with a team in a
+    division the user may see, ordered by title, each with its
+    ``team_count`` in those divisions.
+    """
+
+    def add_club(self, title, slug, division):
+        club = factories.ClubFactory.create(title=title, slug=slug, slug_locked=True)
+        self.competition.clubs.add(club)
+        factories.TeamFactory.create(division=division, club=club)
+        return club
+
+    def public_division(self):
+        return Division.objects.exclude(pk=self.division.pk).get()
+
+    def clubs_for(self, user):
+        response = self.fetch(user, "competition:season", **SEASON)
+        self.assert_http_200_ok(response)
+        return response, {
+            club.slug: club.team_count for club in response.context["clubs"]
+        }
+
+    def test_club_with_only_draft_teams_is_left_out_for_the_public(self):
+        self.add_club("Secret Club", "secret", self.division)
+        self.hide("division")
+        for user in ("anonymous", "staff", "season_editor"):
+            with self.subTest(user=user):
+                response, clubs = self.clubs_for(user)
+                # The fixture club keeps only its public-division team.
+                self.assertEqual(clubs, {"dragons": 1})
+                self.assertNotIn("Secret Club", response.content.decode())
+        for user in ("division_editor", "superuser"):
+            with self.subTest(user=user):
+                response, clubs = self.clubs_for(user)
+                self.assertEqual(clubs, {"dragons": 2, "secret": 1})
+                self.assertPreview(response)
+
+    def test_clubs_are_ordered_and_other_seasons_are_left_out(self):
+        Club.objects.filter(pk=self.club.pk).update(title="Zebra")
+        division = self.public_division()
+        self.add_club("banana", "banana", division)
+        self.add_club("Apple", "apple-b", division)
+        self.add_club("apple", "apple-a", division)
+        other_season = factories.SeasonFactory.create(competition=self.competition)
+        other_division = factories.DivisionFactory.create(season=other_season)
+        self.add_club("Aardvark", "aardvark", other_division)
+
+        response = self.fetch("anonymous", "competition:season", **SEASON)
+        self.assert_http_200_ok(response)
+        self.assertEqual(
+            [club.slug for club in response.context["clubs"]],
+            ["apple-a", "apple-b", "banana", "dragons"],
+        )
+
+    def test_clubs_list_costs_one_query_and_shows_the_team_count(self):
+        with CaptureQueriesContext(connection) as queries:
+            response = self.fetch("anonymous", "competition:season", **SEASON)
+        self.assert_http_200_ok(response)
+        club_queries = [
+            query for query in queries if 'FROM "competition_club"' in query["sql"]
+        ]
+        self.assertEqual(len(club_queries), 1)
+        # Both of the fixture club's teams are in public divisions here.
+        self.assertIn("(2 teams)", response.content.decode())
+        # Reading the evaluated list and its counts asks nothing more.
+        with self.assertNumQueries(0):
+            self.assertEqual(
+                [club.team_count for club in response.context["clubs"]], [2]
+            )
+
+    def test_every_listed_club_link_answers_200(self):
+        self.add_club("Banana Club", "banana", self.public_division())
+        response = self.fetch("anonymous", "competition:season", **SEASON)
+        self.assert_http_200_ok(response)
+        for club in response.context["clubs"]:
+            with self.subTest(club=club.slug):
+                self.get("competition:club", **SEASON, club=club.slug)
+                self.assert_http_200_ok()
+
+    def test_clubs_section_is_absent_without_a_club_team(self):
+        season = factories.SeasonFactory.create(
+            competition=self.competition, slug="empty26", slug_locked=True
+        )
+        division = factories.DivisionFactory.create(season=season)
+        factories.TeamFactory.create(division=division, club=None)
+        self.get("competition:season", competition="pacific-cup", season="empty26")
+        self.assert_http_200_ok()
+        self.assertNotIn('id="clubs"', self.last_response.content.decode())
 
 
 @override_settings(ROOT_URLCONF="tournamentcontrol.competition.tests.live_urls")
