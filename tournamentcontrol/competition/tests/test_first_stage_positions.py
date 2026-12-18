@@ -19,6 +19,7 @@ from test_plus import TestCase
 
 from touchtechnology.admin.tests.shells import IconMixin, per_shell
 from touchtechnology.common.tests.factories import SuperUserFactory
+from tournamentcontrol.competition import utils
 from tournamentcontrol.competition.draw.schemas import (
     DivisionStructure,
     PoolFixture,
@@ -47,13 +48,13 @@ class UndecidedTeamDisplayTests(SimpleTestCase):
         with patch.object(
             Stage, "_title_comes_after", new_callable=PropertyMock, return_value=None
         ):
-            with self.assertNoLogs("tournamentcontrol.competition", level="DEBUG"):
+            # Check calls regardless of the test runner's logging configuration.
+            with patch.object(utils, "logger", autospec=True) as logger:
                 self.assertEqual(str(team), "P1")
                 self.assertEqual(repr(team), "<UndecidedTeam: P1>")
-            with self.assertLogs(
-                "tournamentcontrol.competition.utils", level="WARNING"
-            ):
+                self.assertEqual(logger.mock_calls, [])
                 self.assertEqual(team.title, "P1")
+                logger.warning.assert_called_once()
 
     def test_invalid_formula_displays_formula_without_logging(self):
         team = UndecidedTeam(stage=Stage(title="Pool"), formula="bogus")
@@ -99,8 +100,9 @@ class UndecidedTeamDisplayTests(SimpleTestCase):
 
     def test_invalid_formula_title_is_formula(self):
         team = UndecidedTeam(stage=Stage(title="Pool"), formula="bogus")
-        with self.assertLogs("tournamentcontrol.competition.utils", level="ERROR"):
+        with patch.object(utils, "logger", autospec=True) as logger:
             self.assertEqual(team.title, "bogus")
+            logger.exception.assert_called_once_with("Formula %r is invalid", "bogus")
 
 
 class FirstStageMixin:
