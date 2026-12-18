@@ -17,6 +17,7 @@ from test_plus import TestCase
 
 from tournamentcontrol.competition.models import Competition, Division, Season
 from tournamentcontrol.competition.query import can_preview
+from tournamentcontrol.competition.sites import competition as competition_site
 from tournamentcontrol.competition.tests import factories
 
 TZ = ZoneInfo("Australia/Brisbane")
@@ -347,6 +348,33 @@ class SeasonNavigationListTests(VisibilityFixture):
         self.assertIn("Current Season", content)
         self.assertIn("Other Public Season", content)
         self.assertNotIn("Hidden Season", content)
+
+    def test_index_seasons_come_from_the_one_prefetch(self):
+        # The index list is CompetitionSite.competitions: the competitions,
+        # then their seasons in a single prefetch. public() is a filter in
+        # that prefetch, so hiding a disabled season costs no extra query.
+        with self.assertNumQueries(2):
+            slugs = {
+                season.slug
+                for competition in competition_site.competitions
+                for season in competition.seasons.all()
+            }
+        self.assertEqual(slugs, {"pc26", "other-public"})
+
+    def test_competition_page_seasons_are_prefetched(self):
+        # competition_by_slug prefetches the competition's seasons with
+        # navigation().public(); reading the list the template loops over
+        # asks nothing more of the database.
+        response = self.fetch(
+            "anonymous", "competition:competition", competition="pacific-cup"
+        )
+        self.assert_http_200_ok(response)
+        with self.assertNumQueries(0):
+            slugs = {
+                season.slug
+                for season in response.context["competition"].seasons.all()
+            }
+        self.assertEqual(slugs, {"pc26", "other-public"})
 
     def test_season_page_seasons_context_lists_only_public_seasons(self):
         response = self.fetch("anonymous", "competition:season", **SEASON)
