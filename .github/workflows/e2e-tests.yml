@@ -10,9 +10,10 @@ on:
     # condition as the label is added or removed.
     types: [opened, synchronize, reopened, labeled, unlabeled]
 
+# Each job asks for the permissions it uses; the e2e-screenshots job below
+# posts the screenshots on the pull request.
 permissions:
   contents: read
-  pull-requests: write
 
 jobs:
   e2e-tests:
@@ -37,6 +38,7 @@ jobs:
       uses: actions/checkout@v7
       with:
         lfs: true
+        persist-credentials: false
 
     - name: Install uv
       uses: astral-sh/setup-uv@v10.4.2
@@ -87,6 +89,79 @@ jobs:
           fi
         } >> "$GITHUB_STEP_SUMMARY"
 
+    - name: Upload traces on failure
+      uses: actions/upload-artifact@v7
+      if: failure()
+      with:
+        name: e2e-test-results-${{ matrix.shell }}
+        path: |
+          .tox/e2e/log/
+          tests/test-results/
+        retention-days: 5
+
+    # The posting job reports each shell's outcome, which it reads from
+    # this small artifact.
+    - name: Record the outcome
+      if: always() && github.event_name == 'pull_request'
+      env:
+        OUTCOME: ${{ job.status }}
+      run: |
+        mkdir -p "$RUNNER_TEMP/outcome"
+        echo "$OUTCOME" > "$RUNNER_TEMP/outcome/outcome.txt"
+
+    - name: Upload the outcome
+      uses: actions/upload-artifact@v7
+      if: always() && github.event_name == 'pull_request'
+      with:
+        name: e2e-outcome-${{ matrix.shell }}
+        path: ${{ runner.temp }}/outcome/outcome.txt
+        retention-days: 1
+
+  # Posting runs in its own job once the tests finish. The screenshots and
+  # each shell's outcome come from the test job's artifacts. The script that
+  # chooses the screenshots comes from the base branch, so a pull request's
+  # change to it takes effect once merged.
+  e2e-screenshots:
+    name: e2e-screenshots (${{ matrix.shell }})
+    needs: e2e-tests
+    runs-on: ubuntu-latest
+    if: >-
+      always() &&
+      github.event_name == 'pull_request' &&
+      needs.e2e-tests.result != 'skipped'
+    permissions:
+      contents: read
+      pull-requests: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [workbook, explorer]
+
+    steps:
+    - name: Checkout the base branch's scripts
+      uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.base.sha }}
+        sparse-checkout: .github/scripts
+        persist-credentials: false
+
+    # A run that took no screenshots uploads no artifact, so a missing one
+    # is not an error.
+    - name: Download screenshots
+      uses: actions/download-artifact@v8
+      continue-on-error: true
+      with:
+        name: e2e-screenshots-${{ matrix.shell }}
+        path: tests/screenshots/${{ matrix.shell }}
+
+    - name: Download the outcome
+      uses: actions/download-artifact@v8
+      continue-on-error: true
+      with:
+        name: e2e-outcome-${{ matrix.shell }}
+        path: ${{ runner.temp }}/outcome
+
     # The screenshots that the pull request description selects are posted
     # on the pull request, one comment per shell. The description names them
     # in a hidden line, `<!-- screenshots: name, explorer:name -->`, which
@@ -105,7 +180,6 @@ jobs:
     # E2E_COMMENT_TOKEN secret. When that secret is unavailable (forks,
     # Dependabot) a text-only comment linking to the run is posted instead.
     - name: Ensure GitHub CLI supports attachments
-      if: always() && github.event_name == 'pull_request'
       run: |
         required="2.99.0"
         current="$(gh --version | head -n1 | awk '{print $3}')"
@@ -122,15 +196,20 @@ jobs:
         gh --version
 
     - name: Post screenshots on the pull request
-      if: always() && github.event_name == 'pull_request'
       env:
         COMMENT_TOKEN: ${{ secrets.E2E_COMMENT_TOKEN }}
         GITHUB_TOKEN: ${{ github.token }}
-        OUTCOME: ${{ job.status }}
         SHELL_NAME: ${{ matrix.shell }}
         MARKER: "<!-- e2e-screenshots:${{ matrix.shell }} -->"
         PR: ${{ github.event.pull_request.number }}
       run: |
+        # The test job's status for this shell, as it recorded it.
+        OUTCOME="$(cat "$RUNNER_TEMP/outcome/outcome.txt" 2>/dev/null || true)"
+        case "$OUTCOME" in
+          success|failure|cancelled) ;;
+          *) OUTCOME=unknown ;;
+        esac
+
         # Read the description as it is now, not as it was when the event
         # fired, and choose this shell's screenshots from it.
         gh api "repos/${{ github.repository }}/pulls/${PR}" --jq '.body // ""' \
@@ -203,13 +282,3 @@ jobs:
 
         GH_TOKEN="${COMMENT_TOKEN:-$GITHUB_TOKEN}" gh pr comment "$PR" \
           --body-file "$body" "${attach[@]}"
-
-    - name: Upload traces on failure
-      uses: actions/upload-artifact@v7
-      if: failure()
-      with:
-        name: e2e-test-results-${{ matrix.shell }}
-        path: |
-          .tox/e2e/log/
-          tests/test-results/
-        retention-days: 5
