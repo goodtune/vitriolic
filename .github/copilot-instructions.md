@@ -130,18 +130,18 @@ See `docs/migrations.md`.
 - **In CI**: the E2E workflow runs on every push to `main`, but on a pull request only while it carries the `e2e` label; add the label when the change touches templates, static files or admin behaviour a browser would notice, and leave it off for the rest
 
 ### Pictures in pull requests
-The E2E workflow posts on a pull request only the screenshots that its description names, in one hidden line:
+The E2E workflow publishes on a pull request, as a pull request artifact in its Artifacts tab, only the screenshots that its description names, in one hidden line:
 
 ```markdown
 <!-- screenshots: team_club_page, explorer:team_club_created -->
 ```
 
 - **Names**: a name is the file name of the screenshot without `.png`.
-  A name with a shell in front (`explorer:` or `workbook:`) is posted from that shell only; a name with no shell is posted from both.
+  A name with a shell in front (`explorer:` or `workbook:`) is published from that shell only; a name with no shell is published from both.
   Find the names in the test code (`page.screenshot(path=...)`) or in the job summary of the last E2E run, which lists every screenshot it took.
 - **Show a new view or page, and the admin pages of a new model**: add or extend an E2E test that opens it, take a screenshot with a descriptive file name, add the `e2e` label and name the screenshot in the selection line.
 - **Show a visible change to an existing page** (templates, CSS, JavaScript, admin behaviour a browser would notice) with the screenshots that show it.
-  Pick the few that tell the story, usually one to five; the workflow posts at most 10 a shell.
+  Pick the few that tell the story, usually one to five; the workflow publishes at most 10 a shell.
   Leave out pages the change did not touch.
 - **Show nothing for a change with no visual effect** (models without new admin pages, API, MCP tools, sync, management code, tests, CI, docs): write no selection line.
   Whether to add the `e2e` label follows the rule above.
@@ -150,7 +150,8 @@ The E2E workflow posts on a pull request only the screenshots that its descripti
   GitHub draws it, it needs no upload, and a reviewer can read and correct it as text.
 - **Edits**: the workflow reads the description when it runs, so after editing the selection line re-run the E2E job.
   A name that matches no screenshot is listed as not taken, and does not fail the check.
-  Every screenshot stays in the `e2e-screenshots-<shell>` artifact.
+  Each shell's artifact on the pull request is named `e2e-screenshots-<shell>`, and a short comment links to it.
+  Every screenshot stays in the `e2e-screenshots-<shell>` workflow artifact.
 
 ### E2E test guidelines
 - **Docstrings**: All E2E test methods must have docstrings explaining purpose, prerequisites, expected behavior, and current limitations

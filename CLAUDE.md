@@ -32,7 +32,7 @@ This is a Django-based repository providing reusable applications for sporting c
 
 ### Pictures in pull requests
 
-- The E2E workflow posts only the screenshots the pull request description names in a hidden line: `<!-- screenshots: name, explorer:name -->`.
+- The E2E workflow publishes, in the pull request's Artifacts tab, only the screenshots the pull request description names in a hidden line: `<!-- screenshots: name, explorer:name -->`.
   A name is the file name without `.png`; a shell prefix posts it from that shell only.
   Find names in the test code or the E2E job summary, and re-run the job after editing the line.
 - Show a new view or page, and the admin pages of a new model: add or extend an E2E test, add the `e2e` label and name its screenshot.

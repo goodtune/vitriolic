@@ -117,10 +117,11 @@ jobs:
         path: ${{ runner.temp }}/outcome/outcome.txt
         retention-days: 1
 
-  # Posting runs in its own job once the tests finish. The screenshots and
+  # Publishing runs in its own job once the tests finish. The screenshots and
   # each shell's outcome come from the test job's artifacts. The script that
   # chooses the screenshots comes from the base branch, so a pull request's
-  # change to it takes effect once merged.
+  # change to it takes effect once merged. A pull request from a fork has a
+  # read-only token, so nothing is published for it.
   e2e-screenshots:
     name: e2e-screenshots (${{ matrix.shell }})
     needs: e2e-tests
@@ -128,9 +129,12 @@ jobs:
     if: >-
       always() &&
       github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
       needs.e2e-tests.result != 'skipped'
+    # Uploading a pull request artifact's images needs contents: write as
+    # well as pull-requests: write.
     permissions:
-      contents: read
+      contents: write
       pull-requests: write
 
     strategy:
@@ -162,46 +166,33 @@ jobs:
         name: e2e-outcome-${{ matrix.shell }}
         path: ${{ runner.temp }}/outcome
 
-    # The screenshots that the pull request description selects are posted
-    # on the pull request, one comment per shell. The description names them
-    # in a hidden line, `<!-- screenshots: name, explorer:name -->`, which
+    - name: Install the pull request artifact extension
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: gh extension install github/gh-pr-artifact --pin v0.5.1
+
+    # The screenshots that the pull request description selects are published
+    # as a pull request artifact, one per shell, named
+    # `e2e-screenshots-<shell>` and shown in the pull request's Artifacts tab.
+    # The description names them in a hidden line,
+    # `<!-- screenshots: name, explorer:name -->`, which
     # .github/scripts/select_screenshots.py parses; the description is read
     # through the API, so an edit takes effect when the job is re-run. At
-    # most 10 are posted per shell, and nothing is posted when none are
-    # selected. `gh pr comment --attach` (GitHub CLI 2.99+) uploads each
-    # image and rewrites the local paths referenced in the body. Every
-    # comment carries a hidden marker; earlier marked comments are minimised
-    # as outdated, even when nothing new is posted, so that only the latest
-    # run's evidence is visible in the conversation.
+    # most 10 are published per shell, and nothing is published when none
+    # are selected. Publishing under the same name saves a new version of
+    # the artifact, tied to the pull request's head commit.
     #
-    # The upload endpoint rejects GitHub App installation tokens, which
-    # includes the workflow's own GITHUB_TOKEN (cli/cli#14309), so the
-    # comment is posted with a personal access token held in the
-    # E2E_COMMENT_TOKEN secret. When that secret is unavailable (forks,
-    # Dependabot) a text-only comment linking to the run is posted instead.
-    - name: Ensure GitHub CLI supports attachments
-      run: |
-        required="2.99.0"
-        current="$(gh --version | head -n1 | awk '{print $3}')"
-        if [ "$(printf '%s\n%s\n' "$required" "$current" | sort -V | head -n1)" != "$required" ]; then
-          echo "Upgrading gh $current -> latest"
-          sudo mkdir -p -m 755 /etc/apt/keyrings
-          curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-            | sudo tee /etc/apt/keyrings/githubcli-archive-keyring.gpg > /dev/null
-          echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
-            | sudo tee /etc/apt/sources.list.d/github-cli.list > /dev/null
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq gh
-        fi
-        gh --version
-
-    - name: Post screenshots on the pull request
+    # A short comment links to the artifact. Every comment carries a hidden
+    # marker; earlier marked comments are minimised as outdated, even when
+    # nothing new is posted, so that only the latest run's comment is visible
+    # in the conversation.
+    - name: Publish screenshots on the pull request
       env:
-        COMMENT_TOKEN: ${{ secrets.E2E_COMMENT_TOKEN }}
-        GITHUB_TOKEN: ${{ github.token }}
+        GH_TOKEN: ${{ github.token }}
         SHELL_NAME: ${{ matrix.shell }}
         MARKER: "<!-- e2e-screenshots:${{ matrix.shell }} -->"
         PR: ${{ github.event.pull_request.number }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       run: |
         # The test job's status for this shell, as it recorded it.
         OUTCOME="$(cat "$RUNNER_TEMP/outcome/outcome.txt" 2>/dev/null || true)"
@@ -212,7 +203,7 @@ jobs:
 
         # Read the description as it is now, not as it was when the event
         # fired, and choose this shell's screenshots from it.
-        gh api "repos/${{ github.repository }}/pulls/${PR}" --jq '.body // ""' \
+        gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq '.body // ""' \
           > "$RUNNER_TEMP/description.md"
         attach_files=()
         missing=()
@@ -227,9 +218,9 @@ jobs:
           --shell "$SHELL_NAME" --dir "tests/screenshots/${SHELL_NAME}" \
           < "$RUNNER_TEMP/description.md")
 
-        # Minimise earlier evidence comments (any author) as outdated, before
+        # Minimise earlier marked comments (any author) as outdated, before
         # this run's comment is posted, and even when none is.
-        gh api --paginate "repos/${{ github.repository }}/issues/${PR}/comments" \
+        gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" \
           --jq ".[] | select(.body | startswith(\"${MARKER}\")) | .node_id" \
         | while read -r node_id; do
             gh api graphql -f id="$node_id" -f query='
@@ -243,30 +234,49 @@ jobs:
 
         selected=$(( ${#attach_files[@]} + ${#missing[@]} + ${#over[@]} ))
         if [ "$selected" -eq 0 ]; then
-          echo "The description selects no screenshots for the ${SHELL_NAME} shell; nothing is posted."
+          echo "The description selects no screenshots for the ${SHELL_NAME} shell; nothing is published."
           exit 0
         fi
 
+        run_link="[#${GITHUB_RUN_NUMBER}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+        name="e2e-screenshots-${SHELL_NAME}"
+
+        # The artifact: each screenshot under its name. The extension uploads
+        # each --attach file and points the matching image path at it.
+        artifact_url=""
+        if [ "${#attach_files[@]}" -gt 0 ]; then
+          artifact="$RUNNER_TEMP/${name}.md"
+          attach=()
+          {
+            echo "# E2E screenshots, ${SHELL_NAME} shell"
+            echo
+            echo "Run ${run_link} for ${HEAD_SHA}: **${OUTCOME}**"
+            for shot in "${attach_files[@]}"; do
+              shot_name="$(basename "${shot%.png}")"
+              echo
+              echo "## ${shot_name}"
+              echo
+              echo "![${shot_name}](${GITHUB_WORKSPACE}/${shot})"
+              attach+=(--attach "${GITHUB_WORKSPACE}/${shot}")
+            done
+          } > "$artifact"
+          result="$(gh pr-artifact publish "$PR" -R "$GITHUB_REPOSITORY" \
+            --name "$name" --body-file "$artifact" --commit "$HEAD_SHA" \
+            "${attach[@]}")"
+          echo "$result"
+          number="$(printf '%s\n' "$result" | cut -f2 | head -n1)"
+          artifact_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/pull/${PR}/artifacts/${number}"
+        fi
+
         body="$RUNNER_TEMP/e2e-comment.md"
-        attach=()
         {
           echo "$MARKER"
           echo "## E2E screenshots, ${SHELL_NAME} shell"
           echo
-          echo "Run [#${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) for ${{ github.event.pull_request.head.sha }}: **${OUTCOME}**"
-          echo
-          if [ -n "$COMMENT_TOKEN" ]; then
-            for shot in "${attach_files[@]}"; do
-              name="$(basename "${shot%.png}")"
-              echo "<details><summary>${name}</summary>"
-              echo
-              echo "![${name}](${shot})"
-              echo
-              echo "</details>"
-              attach+=(--attach "$shot")
-            done
-          else
-            echo "_${#attach_files[@]} screenshot(s) selected; attachments need the E2E_COMMENT_TOKEN secret, which is not available to this run._"
+          echo "Run ${run_link} for ${HEAD_SHA}: **${OUTCOME}**"
+          if [ -n "$artifact_url" ]; then
+            echo
+            echo "${#attach_files[@]} screenshot(s) are in the [\`${name}\` artifact](${artifact_url}) on the Artifacts tab."
           fi
           if [ "${#missing[@]}" -gt 0 ]; then
             echo
@@ -274,11 +284,10 @@ jobs:
           fi
           if [ "${#over[@]}" -gt 0 ]; then
             echo
-            echo "Not posted, over the limit of 10 a shell: $(printf '`%s` ' "${over[@]}")"
+            echo "Not published, over the limit of 10 a shell: $(printf '`%s` ' "${over[@]}")"
           fi
           echo
-          echo "Every screenshot is in the \`e2e-screenshots-${SHELL_NAME}\` artifact, and the job summary lists their names."
+          echo "Every screenshot is in the \`e2e-screenshots-${SHELL_NAME}\` workflow artifact, and the job summary lists their names."
         } > "$body"
 
-        GH_TOKEN="${COMMENT_TOKEN:-$GITHUB_TOKEN}" gh pr comment "$PR" \
-          --body-file "$body" "${attach[@]}"
+        gh pr comment "$PR" -R "$GITHUB_REPOSITORY" --body-file "$body"
