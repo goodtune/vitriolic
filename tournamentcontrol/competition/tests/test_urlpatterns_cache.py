@@ -13,7 +13,7 @@ from test_plus import TestCase
 
 from touchtechnology.admin.tests.tenancy import as_tenant, schema_context
 from touchtechnology.content.tests.test_middleware import URLPATTERNS_CACHES
-from touchtechnology.content.utils import DEHYDRATED_URLPATTERNS_KEY
+from touchtechnology.content.utils import urlpatterns_cache_key
 from tournamentcontrol.competition.tests import factories
 
 
@@ -45,7 +45,7 @@ class UrlpatternsCacheTests(TestCase):
             obj.delete()
 
             self.assertEqual(
-                cache.get(DEHYDRATED_URLPATTERNS_KEY, version=self.schema_name), None
+                cache.get(urlpatterns_cache_key(), version=self.schema_name), None
             )
             self.get(url_name, *args)
 

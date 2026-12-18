@@ -19,7 +19,7 @@ from touchtechnology.common.checks import check_background_themes
 from touchtechnology.common.models import SitemapNode
 from touchtechnology.common.views import background
 from touchtechnology.content.models import Page
-from touchtechnology.content.utils import DEHYDRATED_URLPATTERNS_KEY
+from touchtechnology.content.utils import urlpatterns_cache_key
 
 SVG = "{http://www.w3.org/2000/svg}"
 
@@ -126,8 +126,8 @@ class BackgroundViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
 
     def test_route_wins_over_a_sitemap_node_with_a_similar_slug(self):
-        self.addCleanup(cache.delete, DEHYDRATED_URLPATTERNS_KEY)
-        cache.delete(DEHYDRATED_URLPATTERNS_KEY)
+        self.addCleanup(cache.delete, urlpatterns_cache_key())
+        cache.delete(urlpatterns_cache_key())
         page = Page.objects.create()
         SitemapNode.objects.create(
             title="Backgrounds", slug="_backgrounds", slug_locked=True, object=page

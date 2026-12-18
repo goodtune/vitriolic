@@ -27,8 +27,9 @@ from touchtechnology.common.sitemaps import NodeSitemap
 from touchtechnology.common.sites import AccountsSite
 from touchtechnology.content.models import Redirect
 from touchtechnology.content.utils import (
-    DEHYDRATED_URLPATTERNS_KEY,
     DEHYDRATED_URLPATTERNS_TIMEOUT,
+    _is_cache_outage,
+    urlpatterns_cache_key,
     urlpatterns_cache_version,
 )
 from touchtechnology.content.views import dispatch
@@ -46,8 +47,29 @@ class SitemapNodeMiddleware(MiddlewareMixin):
         """
         # Each tenant's tree is cached under its own version, the one that
         # saving or deleting a node in that tenant throws away.
+        key = urlpatterns_cache_key()
         version = urlpatterns_cache_version()
-        dehydrated = cache.get(DEHYDRATED_URLPATTERNS_KEY, [], version=version)
+        try:
+            dehydrated = cache.get(key, [], version=version)
+        except Exception as exc:
+            # The cache server could not be reached: building the tree would
+            # not help, as it could not be stored, and each further call would
+            # wait for its own timeout.
+            if _is_cache_outage(exc):
+                raise
+            # The entry could not be read, for example a tree pickled by code
+            # that has since changed. Throw it away and build it again.
+            logger.warning(
+                "Cached URL tree %r (version %r) could not be read; rebuilding it.",
+                key,
+                version,
+                exc_info=True,
+            )
+            try:
+                cache.delete(key, version=version)
+            except Exception:
+                pass
+            dehydrated = []
 
         if not dehydrated:
             logging.getLogger("newrelic.cache").debug("RECALCULATE URLCONF")
@@ -152,7 +174,7 @@ class SitemapNodeMiddleware(MiddlewareMixin):
                     )
 
             cache.set(
-                DEHYDRATED_URLPATTERNS_KEY,
+                key,
                 dehydrated,
                 timeout=DEHYDRATED_URLPATTERNS_TIMEOUT,
                 version=version,

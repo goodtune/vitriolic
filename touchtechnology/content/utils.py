@@ -3,6 +3,7 @@
 import logging
 import os.path
 from importlib import import_module
+from importlib.metadata import PackageNotFoundError, version
 
 from django.conf import settings
 from django.core.cache import cache
@@ -21,6 +22,51 @@ DEHYDRATED_URLPATTERNS_KEY = "urlpatterns"
 DEHYDRATED_URLPATTERNS_TIMEOUT = 600
 
 logger = logging.getLogger(__name__)
+
+
+def _installed_version():
+    try:
+        return version("vitriolic")
+    except PackageNotFoundError:
+        return "unknown"
+
+
+# The tree is pickled, so a tree cached by one release of the library may not
+# load in another. Each release keeps its own tree under its own key.
+VITRIOLIC_VERSION = _installed_version()
+
+# Names of the exceptions cache clients raise when the cache server cannot be
+# reached: django-redis wraps them in ConnectionInterrupted, and redis-py's
+# ConnectionError and TimeoutError do not subclass the builtins.
+_CACHE_OUTAGE_NAMES = frozenset(
+    {"ConnectionInterrupted", "ConnectionError", "TimeoutError"}
+)
+
+
+def urlpatterns_cache_key():
+    """
+    Return the cache key of the URL tree that ``SitemapNodeMiddleware`` builds.
+
+    The key carries the installed version of vitriolic. Code that reads or
+    deletes the tree in the cache must build the key with this function.
+    """
+    return f"{DEHYDRATED_URLPATTERNS_KEY}:{VITRIOLIC_VERSION}"
+
+
+def _is_cache_outage(exc):
+    """
+    Return whether ``exc`` means the cache server could not be reached, as
+    opposed to an entry that could not be read. No cache client is imported,
+    as none is required by the library.
+    """
+    for error in (exc, exc.__cause__):
+        if error is None:
+            continue
+        if isinstance(error, (ConnectionError, TimeoutError)):
+            return True
+        if any(cls.__name__ in _CACHE_OUTAGE_NAMES for cls in type(error).__mro__):
+            return True
+    return False
 
 
 def install_placeholder(app):
@@ -102,7 +148,7 @@ def invalidate_sitemapnode_urlpatterns(
     itself, without it.
     """
     logger.debug("SitemapNodeMiddleware cache requires invalidation.")
-    cache.delete(DEHYDRATED_URLPATTERNS_KEY, version=urlpatterns_cache_version(using))
+    cache.delete(urlpatterns_cache_key(), version=urlpatterns_cache_version(using))
 
 
 post_save.connect(invalidate_sitemapnode_urlpatterns, SitemapNode)
