@@ -330,6 +330,8 @@ class Competition(AdminUrlMixin, OrderedSitemapNode):
 
     overlay_template = models.TextField(
         blank=True,
+        default="",
+        db_default="",
         verbose_name=_("Overlay template"),
         help_text=_(
             "A whole 1920x1080 frame to lay over the live streams of this competition, in "
@@ -655,6 +657,8 @@ class Season(AdminUrlMixin, OrderedSitemapNode):
 
     overlay_template = models.TextField(
         blank=True,
+        default="",
+        db_default="",
         verbose_name=_("Overlay template"),
         help_text=_(
             "A whole 1920x1080 frame to lay over the live streams of this season, in "
@@ -1252,6 +1256,8 @@ class Division(
 
     overlay_template = models.TextField(
         blank=True,
+        default="",
+        db_default="",
         verbose_name=_("Overlay template"),
         help_text=_(
             "A whole 1920x1080 frame to lay over the live streams of this division, in "
@@ -1757,6 +1763,8 @@ class Stage(AdminUrlMixin, OrderedSitemapNode):
 
     overlay_template = models.TextField(
         blank=True,
+        default="",
+        db_default="",
         verbose_name=_("Overlay template"),
         help_text=_(
             "A whole 1920x1080 frame to lay over the live streams of this stage, in "
