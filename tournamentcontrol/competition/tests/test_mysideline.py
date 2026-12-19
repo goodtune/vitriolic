@@ -10,14 +10,18 @@ reconciliation tests), so that nothing here depends on the live site.
 import json
 from datetime import datetime
 from io import StringIO
+from types import SimpleNamespace
 from unittest import mock
 from zoneinfo import ZoneInfo
 
 import requests
+from dateutil.rrule import DAILY
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import IntegrityError
+from django.forms.models import model_to_dict
 from freezegun import freeze_time
+from mcp.server.mcpserver.exceptions import ToolError
 from test_plus import TestCase
 
 from touchtechnology.admin.tests.shells import by_shell
@@ -29,6 +33,7 @@ from tournamentcontrol.competition.forms import (
     SeasonForm,
     TeamForm,
 )
+from tournamentcontrol.competition.mcp import admin as mcp_admin
 from tournamentcontrol.competition.models import (
     Division,
     Ground,
@@ -1406,6 +1411,138 @@ class TitleAdminTests(WarmCachesMixin, SyncTestCase):
                 f'<li><a href="{edit}">14 Boys</a> &mdash; was &ldquo;Mens Div 1&rdquo;, '
                 "now &ldquo;Mens Premier&rdquo; on MySideline</li>"
             )
+
+
+class SynchronisedDivisionEditTests(SyncTestCase):
+    """
+    A synchronised division can be edited without the draw-only settings the
+    synchronisation never sets (#701), through the admin MCP tools and the
+    admin site alike; a division we draw ourselves still needs them.
+    """
+
+    #: Fields a rename of a synchronised division may change: the title, and
+    #: the slug which follows it while it is not locked.
+    RENAMED = ("title", "slug")
+
+    def setUp(self):
+        super().setUp()
+        # Only a tournament offers games_per_day.
+        self.season.mode = DAILY
+        self.season.save()
+        self.superuser = UserFactory.create(is_staff=True, is_superuser=True)
+        self.populate()
+        self.sync()
+        self.division = self.season.divisions.get(upstream_id="mysideline:100")
+        self.assertIsNone(self.division.games_per_day)
+        self.hand_made = factories.DivisionFactory.create(
+            season=self.season, title="Social", games_per_day=None
+        )
+
+    def admin(self):
+        return mcp_admin.AdminToolset(request=SimpleNamespace(user=self.superuser))
+
+    def stored(self, division):
+        stored = model_to_dict(
+            Division.objects.get(pk=division.pk),
+            exclude=("id", *self.RENAMED),
+        )
+        # Every save through the form stores no bonus formula as "", where
+        # the synchronisation leaves it None; both mean none.
+        stored["bonus_points_formula"] = stored["bonus_points_formula"] or ""
+        return stored
+
+    def post_edit(self, division, **kwargs):
+        data = {
+            "title": division.title,
+            "slug": division.slug,
+            "slug_locked": "0",
+            "color": division.color,
+            "points_formula_0": "3",
+            "points_formula_1": "2",
+            "points_formula_2": "1",
+            "points_formula_3": "3",
+            "points_formula_4": "3",
+            "points_formula_5": "",
+            "forfeit_for_score": division.forfeit_for_score,
+            "forfeit_against_score": division.forfeit_against_score,
+            "include_forfeits_in_played": "1",
+            "games_per_day": "",
+            "periods": division.periods,
+            "break_minutes": division.break_minutes,
+        }
+        data.update(kwargs)
+        with self.login(self.superuser):
+            return self.post(
+                "admin:fixja:competition:season:division:edit",
+                self.season.competition_id,
+                self.season.pk,
+                division.pk,
+                data=data,
+            )
+
+    def test_update_division_renames_a_synchronised_division(self):
+        before = self.stored(self.division)
+        res = self.admin().update_division(self.division.pk, title="Opens")
+        self.assertEqual(res["division"]["title"], "Opens")
+        self.division.refresh_from_db()
+        self.assertEqual(self.division.title, "Opens")
+        self.assertIsNone(self.division.games_per_day)
+        self.assertEqual(self.stored(self.division), before)
+
+    def test_edit_page_renames_a_synchronised_division(self):
+        before = self.stored(self.division)
+        self.post_edit(self.division, title="Opens")
+        self.response_302()
+        self.division.refresh_from_db()
+        self.assertEqual(self.division.title, "Opens")
+        self.assertIsNone(self.division.games_per_day)
+        self.assertEqual(self.stored(self.division), before)
+
+    def test_a_given_value_is_kept_and_an_empty_one_keeps_it(self):
+        admin = self.admin()
+        admin.update_division(self.division.pk, games_per_day=3)
+        self.division.refresh_from_db()
+        self.assertEqual(self.division.games_per_day, 3)
+        self.post_edit(self.division, title="Opens", games_per_day="")
+        self.response_302()
+        self.division.refresh_from_db()
+        self.assertEqual(
+            (self.division.title, self.division.games_per_day), ("Opens", 3)
+        )
+
+    def test_an_invalid_value_is_still_refused(self):
+        response = self.post_edit(self.division, title="Opens", games_per_day="two")
+        self.response_200()
+        self.assertFormError(
+            response.context["form"], "games_per_day", ["Enter a whole number."]
+        )
+        self.division.refresh_from_db()
+        self.assertEqual(self.division.title, "Mens Div 1")
+
+    def test_a_hand_made_division_still_needs_it(self):
+        with self.assertRaisesMessage(
+            ToolError, "Validation failed: games_per_day: This field is required."
+        ):
+            self.admin().update_division(self.hand_made.pk, title="Socials")
+        response = self.post_edit(self.hand_made, title="Socials")
+        self.response_200()
+        self.assertFormError(
+            response.context["form"], "games_per_day", ["This field is required."]
+        )
+        self.hand_made.refresh_from_db()
+        self.assertEqual(self.hand_made.title, "Social")
+
+    def test_a_detached_division_needs_it_again(self):
+        self.remote.competitions = [
+            c for c in self.remote.competitions if c["_id"] != 100
+        ]
+        self.sync()
+        self.division.refresh_from_db()
+        self.assertIsNone(self.division.upstream_id)
+        with self.assertRaisesMessage(
+            ToolError, "Validation failed: games_per_day: This field is required."
+        ):
+            self.admin().update_division(self.division.pk, title="Opens")
 
 
 class RemovalTests(SyncTestCase):

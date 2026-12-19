@@ -913,6 +913,17 @@ class DivisionForm(
         super().__init__(*args, **kwargs)
         if self.instance.season.mode != DAILY:
             self.fields.pop("games_per_day", None)
+        elif self.instance.upstream_id:
+            # The draw of a synchronised division comes from its provider,
+            # and the synchronisation never sets this draw-only setting, so
+            # it is not required to edit the division (#701).
+            self.fields["games_per_day"].required = False
+
+    # Left empty on a synchronised division (where it is optional), the
+    # draw-only setting stays as the division has it.
+    def clean_games_per_day(self):
+        value = self.cleaned_data.get("games_per_day")
+        return self.instance.games_per_day if value is None else value
 
     # The timing of a match is optional to send. Left out or left empty, it
     # stays as the division has it, which for a new division is the default.
