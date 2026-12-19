@@ -16,7 +16,6 @@
 				<th scope="col">{% trans "Contact" %}</th>
 				<th scope="col">{% trans "Roles" %}</th>
 				<th scope="col">{% trans "Email" %}</th>
-				<th scope="col">{% trans "Phone" %}</th>
 			</tr></thead>
 			{% for group in officials %}
 				<tbody>
@@ -36,13 +35,12 @@
 								{% endfor %}
 							</td>
 							<td>{{ official.person.email|urlize }}</td>
-							<td>{{ official.person.mobile_phone }}</td>
 						</tr>
 					{% endfor %}
 				</tbody>
 			{% empty %}
 				<tbody><tr>
-					<td colspan="5">
+					<td colspan="4">
 						{% trans "No clubs have registered their officials yet." %}
 					</td>
 				</tr></tbody>
@@ -63,9 +61,7 @@
 						<th scope="col">{% trans "Division" %}</th>
 						<th scope="col">{% trans "Team" %}</th>
 						<th scope="col">{% trans "Person" %}</th>
-						<th scope="col">{% trans "Birthdate" %}</th>
-						<th scope="col">{% trans "Mobile" %}</th>
-						<th scope="col">{% trans "Work Phone" %}</th>
+						<th scope="col">{% trans "UUID" %}</th>
 						<th scope="col">{% trans "Email" %}</th>
 						<th scope="col">{% trans "Player" %}</th>
 						<th scope="col">{% trans "Roles" %}</th>
@@ -78,9 +74,7 @@
 								<th>{% ifchanged team.division %}{{ team.division.title }}{% endifchanged %}</th>
 								<td>{{ team.title }}</td>
 								<td>{{ object.person.get_full_name }}</td>
-								<td>{{ object.person.date_of_birth|default_if_none:"-" }}</td>
-								<td>{{ object.person.mobile_telephone }}</td>
-								<td>{{ object.person.work_telephone }}</td>
+								<td>{{ object.person.uuid }}</td>
 								<td>{{ object.person.email|urlize }}</td>
 								<td>
 									{% if object.is_player %}
@@ -101,7 +95,7 @@
 							<tr>
 								<th>{{ team.division.title }}</th>
 								<td>{{ team.title }}</td>
-								<td colspan="7">
+								<td colspan="5">
 									{% trans "Club has not yet provided registration details." %}
 								</td>
 							</tr>

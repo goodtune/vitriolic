@@ -36,7 +36,7 @@
 	<table class="p-table staff">
 		<tbody>
 			{% for role, people in sheet.staff.items %}
-				{% for first_name, last_name, date_of_birth, email in people %}
+				{% for first_name, last_name, email in people %}
 					<tr>
 						{% if forloop.first %}
 							<th rowspan="{{ people|length }}">{{ role }}</th>
@@ -54,19 +54,17 @@
 				<th>No.</th>
 				<th>First name</th>
 				<th>Last name</th>
-				<th>Date of birth</th>
 				<th>Email address</th>
 				<th>Signature</th>
 			</tr>
 		</thead>
 
 		<tbody>
-			{% for number, first_name, last_name, date_of_birth, email in sheet.players %}
+			{% for number, first_name, last_name, email in sheet.players %}
 				<tr>
 					<td>{{ number }}</td>
 					<td>{{ first_name|htmlentities }}</td>
 					<td>{{ last_name|htmlentities }}</td>
-					<td>{{ date_of_birth|date:"d/m/Y" }}</td>
 					<td>{{ email }}</td>
 					<td class="signature"></td>
 				</tr>

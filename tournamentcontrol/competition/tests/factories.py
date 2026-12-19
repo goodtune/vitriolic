@@ -251,11 +251,6 @@ class PersonFactory(DjangoModelFactory):
     first_name = factory.SelfAttribute("user.first_name")
     last_name = factory.SelfAttribute("user.last_name")
 
-    date_of_birth = factory.Faker(
-        "date_time_between", start_date="-30y", end_date="-20y"
-    )
-    gender = factory.fuzzy.FuzzyChoice(["M", "F", "X"])
-
     club = factory.SubFactory(ClubFactory)
     user = factory.SubFactory(UserFactory)
 

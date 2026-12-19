@@ -12,7 +12,7 @@
 	<div class="sheet-scroll">
 		<table>
 			<thead>
-				<tr><th>{% trans "Club" %}</th><th>{% trans "Contact" %}</th><th>{% trans "Roles" %}</th><th>{% trans "Email" %}</th><th>{% trans "Phone" %}</th></tr>
+				<tr><th>{% trans "Club" %}</th><th>{% trans "Contact" %}</th><th>{% trans "Roles" %}</th><th>{% trans "Email" %}</th></tr>
 			</thead>
 			{% for group in officials %}
 				<tbody>
@@ -22,12 +22,11 @@
 							<td>{{ official.person.get_full_name }}</td>
 							<td>{% for role in official.roles.all %}{{ role.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</td>
 							<td>{{ official.person.email|urlize }}</td>
-							<td>{{ official.person.mobile_phone }}</td>
 						</tr>
 					{% endfor %}
 				</tbody>
 			{% empty %}
-				<tbody><tr><td colspan="5" class="empty">{% trans "No club has named its officials yet." %}</td></tr></tbody>
+				<tbody><tr><td colspan="4" class="empty">{% trans "No club has named its officials yet." %}</td></tr></tbody>
 			{% endfor %}
 		</table>
 	</div>
@@ -40,8 +39,8 @@
 			<table>
 				<thead>
 					<tr>
-						<th>{% trans "Division" %}</th><th>{% trans "Team" %}</th><th>{% trans "Person" %}</th><th>{% trans "Born" %}</th>
-						<th>{% trans "Mobile" %}</th><th>{% trans "Work phone" %}</th><th>{% trans "Email" %}</th><th>{% trans "Player" %}</th><th>{% trans "Roles" %}</th>
+						<th>{% trans "Division" %}</th><th>{% trans "Team" %}</th><th>{% trans "Person" %}</th><th>{% trans "UUID" %}</th>
+						<th>{% trans "Email" %}</th><th>{% trans "Player" %}</th><th>{% trans "Roles" %}</th>
 					</tr>
 				</thead>
 				{% for team in group.list %}
@@ -51,9 +50,7 @@
 								<th>{% ifchanged team.division %}{{ team.division.title }}{% endifchanged %}</th>
 								<td>{{ team.title }}</td>
 								<td>{{ object.person.get_full_name }}</td>
-								<td class="nowrap">{{ object.person.date_of_birth|default_if_none:"&ndash;" }}</td>
-								<td>{{ object.person.mobile_telephone }}</td>
-								<td>{{ object.person.work_telephone }}</td>
+								<td class="nowrap">{{ object.person.uuid }}</td>
 								<td>{{ object.person.email|urlize }}</td>
 								<td>{% if object.is_player %}{% if object.number is not None %}#{{ object.number }}{% else %}{% trans "TBA" %}{% endif %}{% endif %}</td>
 								<td>{% for role in object.roles.all %}{{ role.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</td>
@@ -62,7 +59,7 @@
 							<tr>
 								<th>{{ team.division.title }}</th>
 								<td>{{ team.title }}</td>
-								<td colspan="7" class="empty">{% trans "The club has not sent its registrations yet." %}</td>
+								<td colspan="5" class="empty">{% trans "The club has not sent its registrations yet." %}</td>
 							</tr>
 						{% endfor %}
 					</tbody>

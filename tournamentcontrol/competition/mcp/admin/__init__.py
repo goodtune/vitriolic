@@ -176,7 +176,6 @@ PLAIN_TEXT_FIELDS = {"title", "short_title", "label", "name"}
 SeasonMode = Literal["season", "tournament"]
 SEASON_MODES = {"season": WEEKLY, "tournament": DAILY}
 LiveStreamPrivacyName = Literal["public", "private", "unlisted"]
-Gender = Literal["M", "F", "X"]
 ClubStatusName = Literal["active", "inactive", "hidden"]
 
 ADMIN_INSTRUCTIONS = """
@@ -224,8 +223,8 @@ and `is_bye` for a single bye. `update_match` converts a match to a bye
 Clubs, people and squads: a person belongs to a club, and a team's squad is
 drawn from the people of its club. `set_team_squad` adds people to a team and
 sets their numbers, roles (`list_team_roles`, `create_team_role`) and whether
-they play, all in one call; give a new person's `first_name`, `last_name` and
-`gender` in place of a `person_uuid` to create them in the team's club at the
+they play, all in one call; give a new person's `first_name` and `last_name`
+in place of a `person_uuid` to create them in the team's club at the
 same time. A team that has no club (a social competition, where the team is
 all there is) is given a club named after it by `set_team_squad`, so "add
 these players to this team" is always one call. `get_team` lists the squad
@@ -438,12 +437,7 @@ class PersonSpec(BulkSpec):
     club_id: int
     first_name: str
     last_name: str
-    gender: Gender = Field(description="M (male), F (female) or X (unspecified).")
-    date_of_birth: datetime.date | None = None
     email: str | None = None
-    home_phone: str | None = None
-    work_phone: str | None = None
-    mobile_phone: str | None = None
 
     @property
     def title(self):
@@ -458,14 +452,11 @@ class SquadMember(BulkSpec):
     )
     first_name: str | None = Field(
         None,
-        description="With last_name and gender, in place of person_uuid: a "
+        description="With last_name, in place of person_uuid: a "
         "new person, created in the team's club.",
     )
     last_name: str | None = None
-    gender: Gender | None = None
-    date_of_birth: datetime.date | None = None
     email: str | None = None
-    mobile_phone: str | None = None
     number: int | None = Field(
         None, description="The number they wear; nobody else in the team has it."
     )
@@ -869,12 +860,7 @@ def _person_summary(person):
         {
             "first_name": person.first_name,
             "last_name": person.last_name,
-            "gender": person.gender,
-            "date_of_birth": _iso(person.date_of_birth),
             "email": person.email or None,
-            "home_phone": person.home_phone or None,
-            "work_phone": person.work_phone or None,
-            "mobile_phone": person.mobile_phone or None,
             "club": _ref(person.club),
         }
     )
@@ -1791,10 +1777,8 @@ class AdminToolset(CompetitionToolset):
     def create_people(self, people: list[PersonSpec]) -> dict[str, Any]:
         """
         Add several people in one call (up to 50), each to the club named by
-        its ``club_id``. Each item takes ``first_name``, ``last_name`` and
-        ``gender`` ("M", "F" or "X"), and optionally ``date_of_birth``,
-        ``email``, ``home_phone``, ``work_phone`` and ``mobile_phone``. All
-        of them are saved or, if any is refused, none; the error then names
+        its ``club_id``. Each item takes ``first_name`` and ``last_name``,
+        and optionally ``email``. All of them are saved or, if any is refused, none; the error then names
         every item that failed and why.
 
         A person belongs to one club, and only the people of a team's club
@@ -1802,8 +1786,8 @@ class AdminToolset(CompetitionToolset):
         them to ``set_team_squad`` instead.
 
         Example: ``people=[{"club_id": 3, "first_name": "Alice", "last_name":
-        "Walker", "gender": "F"}, {"club_id": 3, "first_name": "Ben",
-        "last_name": "Young", "gender": "M", "date_of_birth": "1994-02-11"}]``.
+        "Walker"}, {"club_id": 3, "first_name": "Ben", "last_name": "Young",
+        "email": "ben@example.com"}]``.
         """
         created = self._bulk_create(
             Person,
@@ -1822,23 +1806,14 @@ class AdminToolset(CompetitionToolset):
     @sensitive_arguments(
         "first_name",
         "last_name",
-        "date_of_birth",
         "email",
-        "home_phone",
-        "work_phone",
-        "mobile_phone",
     )
     def update_person(
         self,
         person_uuid: str,
         first_name: str | None = None,
         last_name: str | None = None,
-        gender: Gender | None = None,
-        date_of_birth: datetime.date | None = None,
         email: str | None = None,
-        home_phone: str | None = None,
-        work_phone: str | None = None,
-        mobile_phone: str | None = None,
     ) -> dict[str, Any]:
         """
         Change a person. Only the arguments given are changed. Their club is
@@ -1853,12 +1828,7 @@ class AdminToolset(CompetitionToolset):
             {
                 "first_name": first_name,
                 "last_name": last_name,
-                "gender": gender,
-                "date_of_birth": date_of_birth,
                 "email": email,
-                "home_phone": home_phone,
-                "work_phone": work_phone,
-                "mobile_phone": mobile_phone,
             },
         )
         return {"saved": True, "person": _person_summary(person)}
@@ -2918,8 +2888,7 @@ class AdminToolset(CompetitionToolset):
         Add people to a team's squad, or change those already in it, in one
         call (up to 100). Each member is a person of the team's club, by
         ``person_uuid`` (see ``list_people``), or a new person, by
-        ``first_name``, ``last_name`` and ``gender`` ("M", "F" or "X";
-        optionally ``date_of_birth``, ``email`` and ``mobile_phone``), who is
+        ``first_name`` and ``last_name`` (and optionally ``email``), who is
         created in the team's club. Each can be given a ``number`` (nobody
         else in the team may wear it), ``is_player`` (false for staff who do
         not play) and ``role_ids`` (see ``list_team_roles``); for a person
@@ -2940,7 +2909,7 @@ class AdminToolset(CompetitionToolset):
         ``update_team``, or ``create_club`` one of another name.
 
         Example: ``members=[{"first_name": "Alice", "last_name": "Walker",
-        "gender": "F", "number": 1}, {"person_uuid":
+        "number": 1}, {"person_uuid":
         "0b0c6a2e-6a5e-4c8e-9a39-0b6a1c3c9d0e", "number": 2, "role_ids": [4]}]``.
         """
         team = self._team(team_id)
@@ -3001,23 +2970,19 @@ class AdminToolset(CompetitionToolset):
 
     def _squad_person(self, team, spec, people):
         """The person a squad member names, created when they are new."""
-        named = [spec.first_name, spec.last_name, spec.gender]
+        named = [spec.first_name, spec.last_name]
         if spec.number is not None and spec.clear_number:
             raise ToolError("Give a number or clear_number, not both.")
         if spec.is_new:
             if not all(named):
                 raise ToolError(
-                    "Give person_uuid, or first_name, last_name and gender for "
-                    "a new person."
+                    "Give person_uuid, or first_name and last_name for a new person."
                 )
             return self._create_person(
                 team.club_id,
                 first_name=spec.first_name,
                 last_name=spec.last_name,
-                gender=spec.gender,
-                date_of_birth=spec.date_of_birth,
                 email=spec.email,
-                mobile_phone=spec.mobile_phone,
             )
         if any(named):
             raise ToolError(
