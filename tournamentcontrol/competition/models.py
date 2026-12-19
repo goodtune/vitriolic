@@ -2589,7 +2589,22 @@ class UndecidedTeam(AdminUrlMixin, models.Model):
         # verbose_name = 'team'
 
     def __str__(self):
-        return self.title
+        # Error reporters, debuggers, admin widgets and log formatters call
+        # this, often while another error is being handled: it never logs and
+        # never raises, whatever the data (#739). ``__repr__`` is Django's,
+        # built on this.
+        try:
+            return str(self.title)
+        except Exception:
+            return self.fallback_title
+
+    @property
+    def fallback_title(self):
+        """
+        The text of a team whose formula names nothing that can be shown:
+        its label, or a neutral name for an undecided team.
+        """
+        return self.label or gettext("To be decided")
 
     def _get_admin_namespace(self):
         return "admin:fixja:competition:season:division:stage:undecidedteam"
@@ -2634,6 +2649,11 @@ class UndecidedTeam(AdminUrlMixin, models.Model):
             }
 
             return stage_group_position_tpl.render(c).strip()
+        except ValueError:
+            # No formula, or one that cannot be read: nothing to name the
+            # team by but its label. Formulas are checked where they do real
+            # work (the forms, draw generation, progression), not here.
+            return self.fallback_title
         except IndexError:
             # The formula names a stage or pool that does not exist (such as
             # the stage before the first), return the formula itself

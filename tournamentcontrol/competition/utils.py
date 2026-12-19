@@ -631,21 +631,44 @@ def stage_group_position(stage, formula, *, naming=False):
     """
     The stage, pool and position ``formula`` names, relative to ``stage``.
 
+    Raises ``ValueError`` for a formula that cannot be read, and
+    ``IndexError`` for one that names a stage or pool that does not exist.
+
     With ``naming``, the stage before ``stage`` is read from its naming cache
     (``Stage._title_comes_after``), so a page naming many teams of one stage
     looks it up once. Only for naming teams; anything that changes stages
     leaves it off.
+
+    Naming logs nothing: it runs inside text representations, which error
+    reporters and log formatters call, so a record logged there would be
+    rendered by calling the same text representation again (#739). Without
+    ``naming`` (draw generation, progression) a formula that names nothing is
+    logged here, and the caller reports the error.
     """
+    try:
+        s, g, p = _stage_group_position(stage, formula, naming=naming)
+    except ValueError:
+        if not naming:
+            logger.error("Formula %r is invalid", formula)
+        raise
+    except IndexError as exc:
+        if not naming:
+            logger.warning("%s", exc)
+        raise
+    if not naming:
+        logger.debug("formula=%r: stage=%r, group=%r, position=%r", formula, s, g, p)
+    return s, g, p
+
+
+def _stage_group_position(stage, formula, *, naming):
+    # The work of ``stage_group_position``, which logs nothing.
     match = stage_group_position_re.match(formula)
     if not match:
-        logger.exception("Formula %r is invalid", formula)
         raise ValueError("Invalid formula")
 
     s, g, p = match.groups()
-    logger.debug("stage = %s, group = %s, position = %s", s, g, p)
 
     if s is None:
-        logger.debug("No stage specified in formula %r", formula)
         if naming:
             s = stage._title_comes_after
         else:
@@ -655,11 +678,6 @@ def stage_group_position(stage, formula, *, naming=False):
                 s = None
         if s is None:
             # As for a stage number past the last stage of the division.
-            logger.warning(
-                "Formula %r refers to the stage before %r, the first stage",
-                formula,
-                stage,
-            )
             raise IndexError(
                 f"{formula} refers to the stage before {stage}, the first stage "
                 "of its division"
@@ -670,39 +688,23 @@ def stage_group_position(stage, formula, *, naming=False):
         stages = stage.division.stages.all()
         stage_count = stages.count()
         if not 1 <= int(s) <= stage_count:
-            logger.warning(
-                "Invalid stage %r for division %r (division has %d stages)",
-                s,
-                stage.division,
-                stage_count,
-            )
             raise IndexError(
                 f"Invalid stage {s} for division {stage.division} "
                 f"(division has {stage_count} stages)"
             )
         s = stages[int(s) - 1]
-    logger.debug("stage=%r", s)
 
-    if g is None:
-        logger.debug("No group specified in formula %r", formula)
-    else:
+    if g is not None:
         # Pools are numbered from one too, so G0 names none.
         pools = s.pools.all().order_by("order")
         pool_count = pools.count()
         if not 1 <= int(g) <= pool_count:
-            logger.warning(
-                "Invalid group %r for stage %r (stage has %d pools)", g, s, pool_count
-            )
             raise IndexError(
                 f"Invalid group {g} for stage {s} (stage has {pool_count} pools)"
             )
         g = pools[int(g) - 1]
-    logger.debug("group=%r", g)
 
-    p = int(p)
-    logger.debug("position=%r", p)
-
-    return s, g, p
+    return s, g, int(p)
 
 
 def first_stage_position_message(stage_title, formula):
