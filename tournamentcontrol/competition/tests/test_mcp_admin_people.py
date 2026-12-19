@@ -61,13 +61,13 @@ class PeopleFixtureMixin(AdminFixtureMixin):
         super().setUpTestData()
         cls.competition.clubs.set([cls.australia, cls.new_zealand])
         cls.alice = factories.PersonFactory.create(
-            club=cls.australia, first_name="Alice", last_name="Walker", gender="F"
+            club=cls.australia, first_name="Alice", last_name="Walker"
         )
         cls.bella = factories.PersonFactory.create(
-            club=cls.australia, first_name="Bella", last_name="Young", gender="F"
+            club=cls.australia, first_name="Bella", last_name="Young"
         )
         cls.kiri = factories.PersonFactory.create(
-            club=cls.new_zealand, first_name="Kiri", last_name="Tane", gender="F"
+            club=cls.new_zealand, first_name="Kiri", last_name="Tane"
         )
         cls.captain = factories.TeamRoleFactory.create(
             competition=cls.competition, name="Captain"
@@ -413,16 +413,12 @@ class PeopleToolTests(PeopleFixtureMixin, TestCase):
                     "club_id": self.england.pk,
                     "first_name": "Emma",
                     "last_name": "Stone",
-                    "gender": "F",
-                    "date_of_birth": "1994-02-11",
                     "email": "Emma@Example.com",
-                    "mobile_phone": "0400 000 000",
                 },
                 {
                     "club_id": self.france.pk,
                     "first_name": "Louis",
                     "last_name": "Martin",
-                    "gender": "M",
                 },
             ]
         )
@@ -435,12 +431,7 @@ class PeopleToolTests(PeopleFixtureMixin, TestCase):
                 "name": "Stone, Emma",
                 "first_name": "Emma",
                 "last_name": "Stone",
-                "gender": "F",
-                "date_of_birth": "1994-02-11",
                 "email": emma.email,
-                "home_phone": None,
-                "work_phone": None,
-                "mobile_phone": "0400 000 000",
                 "club": {
                     "id": self.england.pk,
                     "title": "England",
@@ -452,7 +443,6 @@ class PeopleToolTests(PeopleFixtureMixin, TestCase):
             (res["people"][1]["name"], res["people"][1]["club"]["title"]),
             ("Martin, Louis", "France"),
         )
-        self.assertEqual(emma.date_of_birth, datetime.date(1994, 2, 11))
 
     def test_create_people_saves_all_or_none(self):
         count = Person.objects.count()
@@ -467,19 +457,16 @@ class PeopleToolTests(PeopleFixtureMixin, TestCase):
                     "club_id": self.england.pk,
                     "first_name": "Emma",
                     "last_name": "Stone",
-                    "gender": "F",
                 },
                 {
                     "club_id": self.france.pk,
                     "first_name": "Louis",
                     "last_name": "",
-                    "gender": "M",
                 },
                 {
                     "club_id": 999999,
                     "first_name": "Mia",
                     "last_name": "Novak",
-                    "gender": "F",
                 },
             ],
         )
@@ -495,20 +482,19 @@ class PeopleToolTests(PeopleFixtureMixin, TestCase):
                     "club_id": self.england.pk,
                     "first_name": "Emma",
                     "last_name": f"Stone {n}",
-                    "gender": "F",
                 }
                 for n in range(51)
             ],
         )
         self.assertToolError(
-            "person 0: gender: Input should be 'M', 'F' or 'X'",
+            "person 0: gender: Extra inputs are not permitted",
             self.admin().create_people,
             [
                 {
                     "club_id": self.england.pk,
                     "first_name": "Emma",
                     "last_name": "Stone",
-                    "gender": "female",
+                    "gender": "F",
                 }
             ],
         )
@@ -590,16 +576,15 @@ class PeopleToolTests(PeopleFixtureMixin, TestCase):
 
     def test_update_person(self):
         res = self.admin().update_person(
-            str(self.alice.pk), first_name="Alicia", mobile_phone="0411 111 111"
+            str(self.alice.pk), first_name="Alicia", email="alicia@example.com"
         )
         self.assertEqual(
             (
                 res["person"]["name"],
-                res["person"]["gender"],
-                res["person"]["mobile_phone"],
+                res["person"]["email"],
                 res["person"]["club"]["title"],
             ),
-            ("Walker, Alicia", "F", "0411 111 111", "Australia"),
+            ("Walker, Alicia", "alicia@example.com", "Australia"),
         )
         self.assertToolError(
             "Validation failed: email: Enter a valid email address.",
@@ -661,7 +646,6 @@ class PeopleToolTests(PeopleFixtureMixin, TestCase):
                     "club_id": self.england.pk,
                     "first_name": "Emma",
                     "last_name": "Stone",
-                    "gender": "F",
                 }
             ],
         )
@@ -702,7 +686,6 @@ class SquadToolTests(PeopleFixtureMixin, TestCase):
                     "club_id": club["id"],
                     "first_name": first_name,
                     "last_name": last_name,
-                    "gender": "F",
                 }
                 for first_name, last_name in (
                     ("Carys", "Bowen"),
@@ -840,8 +823,6 @@ class SquadToolTests(PeopleFixtureMixin, TestCase):
                 {
                     "first_name": "Chloe",
                     "last_name": "Adams",
-                    "gender": "F",
-                    "date_of_birth": "2001-05-06",
                     "number": 1,
                 },
                 {"person_uuid": str(self.alice.pk), "number": 2},
@@ -850,8 +831,8 @@ class SquadToolTests(PeopleFixtureMixin, TestCase):
         self.assertEqual([p["name"] for p in res["people_created"]], ["Adams, Chloe"])
         chloe = Person.objects.get(pk=res["people_created"][0]["uuid"])
         self.assertEqual(
-            (chloe.club, chloe.gender, chloe.date_of_birth),
-            (self.australia, "F", datetime.date(2001, 5, 6)),
+            (chloe.club, chloe.first_name, chloe.last_name),
+            (self.australia, "Chloe", "Adams"),
         )
         self.assertEqual(
             self.squad(self.aus_women),
@@ -884,7 +865,6 @@ class SquadToolTests(PeopleFixtureMixin, TestCase):
                 {
                     "first_name": "Chloe",
                     "last_name": "Adams",
-                    "gender": "F",
                     "number": 8,
                 },
             ],
@@ -918,8 +898,8 @@ class SquadToolTests(PeopleFixtureMixin, TestCase):
             f"member 1 ({self.kiri.pk}): Tane, Kiri belongs to New Zealand, not "
             "to Australia, the club of Australia. "
             f"member 2 ({self.alice.pk}): Walker, Alice is listed more than once. "
-            "member 3 (Chloe): Give person_uuid, or first_name, last_name and "
-            "gender for a new person. "
+            "member 3 (Chloe): Give person_uuid, or first_name and last_name for a "
+            "new person. "
             f"member 4 ({self.bella.pk}): Give person_uuid or the names of a new "
             "person, not both; update_person changes a person's details. "
             "member 5 (not-a-uuid): Person not-a-uuid was not found.",
@@ -997,7 +977,6 @@ class SquadToolTests(PeopleFixtureMixin, TestCase):
                 {
                     "first_name": "Chloe",
                     "last_name": "Adams",
-                    "gender": "F",
                     "number": 4,
                 },
             ],
@@ -1138,7 +1117,7 @@ class SquadToolTests(PeopleFixtureMixin, TestCase):
             "person requires the competition.add_person permission.",
             self.admin(self.staff).set_team_squad,
             self.aus_women.pk,
-            [{"first_name": "Chloe", "last_name": "Adams", "gender": "F"}],
+            [{"first_name": "Chloe", "last_name": "Adams"}],
         )
         self.assertEqual(self.squad(self.aus_women), [("Walker, Alice", 4, True, [])])
 
@@ -1155,8 +1134,8 @@ class ClublessSquadTests(PeopleFixtureMixin, TestCase):
     """A team entered without a club is given one when it gets a squad."""
 
     members = [
-        {"first_name": "Tom", "last_name": "Reid", "gender": "M", "number": 1},
-        {"first_name": "Sam", "last_name": "Cole", "gender": "M", "number": 2},
+        {"first_name": "Tom", "last_name": "Reid", "number": 1},
+        {"first_name": "Sam", "last_name": "Cole", "number": 2},
     ]
 
     def test_a_club_is_created_for_the_team(self):
@@ -1214,8 +1193,8 @@ class ClublessSquadTests(PeopleFixtureMixin, TestCase):
             self.admin().set_team_squad,
             self.tide.pk,
             [
-                {"first_name": "Tom", "last_name": "Reid", "gender": "M", "number": 1},
-                {"first_name": "Sam", "last_name": "Cole", "gender": "M", "number": 1},
+                {"first_name": "Tom", "last_name": "Reid", "number": 1},
+                {"first_name": "Sam", "last_name": "Cole", "number": 1},
             ],
         )
         self.tide.refresh_from_db()
@@ -1318,7 +1297,6 @@ class PeopleToolsHTTPTests(PeopleFixtureMixin, TestCase):
                         {
                             "first_name": "Tom",
                             "last_name": "Reid",
-                            "gender": "M",
                             "number": 1,
                         }
                     ],

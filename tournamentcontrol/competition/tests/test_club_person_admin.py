@@ -35,12 +35,7 @@ class ClubPersonTests(TestCase):
         return {
             "first_name": "Alice",
             "last_name": "Walker",
-            "gender": "F",
-            "date_of_birth": "1990-04-27",
             "email": "",
-            "home_phone": "",
-            "work_phone": "",
-            "mobile_phone": "",
             "user": "",
             **kwargs,
         }
@@ -59,12 +54,33 @@ class ClubPersonTests(TestCase):
             ),
         )
 
+    def uuid_input(self):
+        """The person's identifier, which cannot be changed."""
+        return self.by_shell(
+            workbook=(
+                f'<input type="text" name="uuid" value="{self.person.pk}" '
+                'class="wb-input" aria-describedby="id_uuid_help" disabled '
+                'id="id_uuid">'
+            ),
+            explorer=(
+                f'<input type="text" name="uuid" value="{self.person.pk}" '
+                'disabled aria-describedby="id_uuid_helptext" id="id_uuid">'
+            ),
+        )
+
     def test_add_person_page(self):
         with self.login(self.user):
             self.get_check_200("admin:fixja:club:person:add", self.club.pk)
 
         self.assertResponseContains("<h1>New person</h1>")
         self.assertResponseContains(self.first_name_input())
+        self.assertEqual(
+            [
+                "uuid" in self.context["form"].fields,
+                'name="gender"' in self.last_response.content.decode(),
+            ],
+            [False, False],
+        )
 
     def test_person_page_is_drawn_for_the_admin_site(self):
         with self.login(self.user):
@@ -113,6 +129,7 @@ class ClubPersonTests(TestCase):
 
         self.assertResponseContains("<h1>Walker, Alice</h1>")
         self.assertResponseContains(self.first_name_input("Alice"))
+        self.assertResponseContains(self.uuid_input())
 
     def test_edit_person(self):
         with self.login(self.user):

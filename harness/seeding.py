@@ -384,8 +384,6 @@ def _people(clubs, club_roles):
                 club=club,
                 first_name=first_name,
                 last_name=last_name,
-                gender="FM"[number % 2],
-                date_of_birth=datetime.date(1980 + number % 20, 1 + number % 12, 15),
                 email=f"{first_name.lower()}.{last_name.lower()}@example.org",
             )
             association = ClubAssociation.objects.create(club=club, person=person)

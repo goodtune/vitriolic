@@ -213,7 +213,6 @@ def tournament(transactional_db):
                 first_name=fake.first_name_male(),
                 last_name=fake.last_name(),
                 club=team.club,
-                gender="M",
                 user=None,
             )
             TeamAssociationFactory.create(

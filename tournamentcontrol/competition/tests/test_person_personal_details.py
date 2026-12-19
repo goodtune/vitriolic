@@ -12,6 +12,7 @@ from django.db.migrations.loader import MigrationLoader
 from django.test import TransactionTestCase
 from test_plus import TestCase
 
+from touchtechnology.admin.tests.shells import per_shell
 from tournamentcontrol.competition.models import Person
 from tournamentcontrol.competition.tests import factories
 
@@ -93,6 +94,47 @@ class PreviousReleaseTests(TestCase):
         person.first_name = "Alicia"
         person.save()
         self.assertEqual(OldPerson.objects.values(*REMOVED).get(pk=old.pk), DETAILS)
+
+
+@per_shell
+class SeasonReportTests(TestCase):
+    """The season report names each person by their uuid, not their birthday."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.superuser = factories.SuperUserFactory.create()
+        cls.season = factories.SeasonFactory.create()
+        team = factories.TeamFactory.create(
+            division__season=cls.season, title="Marlins"
+        )
+        cls.person = factories.PersonFactory.create(
+            club=team.club, first_name="Playa", last_name="McPlay", user=None
+        )
+        factories.TeamAssociationFactory.create(team=team, person=cls.person, number=7)
+
+    def test_season_report(self):
+        with self.login(self.superuser):
+            self.get_check_200(
+                "admin:fixja:competition:season:report",
+                self.season.competition_id,
+                self.season.pk,
+            )
+        self.assertResponseContains(
+            self.by_shell(
+                workbook='<th scope="col">UUID</th>',
+                explorer="<th>UUID</th>",
+            )
+        )
+        self.assertResponseContains(
+            self.by_shell(
+                workbook=f"<td>McPlay, Playa</td><td>{self.person.pk}</td>",
+                explorer=(
+                    f'<td>McPlay, Playa</td><td class="nowrap">{self.person.pk}</td>'
+                ),
+            )
+        )
+        self.assertResponseNotContains("Birthdate")
+        self.assertResponseNotContains("Born")
 
 
 class ReverseTests(TransactionTestCase):
