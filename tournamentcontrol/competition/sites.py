@@ -719,6 +719,8 @@ class CompetitionSite(Application):
         )
         tzinfo = timezone.get_current_timezone()
         undecided_by_date = collections.OrderedDict()
+        undecided = list(undecided)
+        Match.prime_round_datetimes(undecided)
         for match in undecided:
             undecided_by_date.setdefault(match.get_date(tzinfo), []).append(match)
 

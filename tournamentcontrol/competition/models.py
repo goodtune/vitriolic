@@ -1452,6 +1452,8 @@ class Division(
         )
         res = collections.OrderedDict()
         stages = {}
+        matches = list(matches)
+        Match.prime_round_datetimes(matches)
         for match in matches:
             # One ``Stage`` for every match of a stage, so naming undecided
             # teams looks each stage's neighbours up once.
@@ -1980,7 +1982,7 @@ class Stage(AdminUrlMixin, OrderedSitemapNode):
     def matches_by_date(self):
         tzinfo = timezone.get_current_timezone()
         res = collections.OrderedDict()
-        for match in (
+        matches = list(
             self.matches.select_related(
                 "play_at",
                 "stage__division",
@@ -2008,7 +2010,9 @@ class Stage(AdminUrlMixin, OrderedSitemapNode):
                 referee_count=Count("referees"),
             )
             .order_by("datetime", "date", "time", "round")
-        ):
+        )
+        Match.prime_round_datetimes(matches)
+        for match in matches:
             # One ``Stage`` for every match, so naming undecided teams looks
             # the stage's neighbours up once (see ``Stage._title_comes_after``).
             match.stage = self
@@ -2109,11 +2113,15 @@ class StageGroup(AdminUrlMixin, OrderedSitemapNode):
                 "pk",
             )
         )
-        for match in matches.annotate(
-            statistics_count=Count("statistics"),
-            video_count=Count("videos"),
-            referee_count=Count("referees"),
-        ):
+        matches = list(
+            matches.annotate(
+                statistics_count=Count("statistics"),
+                video_count=Count("videos"),
+                referee_count=Count("referees"),
+            )
+        )
+        Match.prime_round_datetimes(matches)
+        for match in matches:
             res.setdefault(self, collections.OrderedDict()).setdefault(
                 match.get_date(tzinfo), []
             ).append(match)
@@ -2527,9 +2535,13 @@ class Team(AdminUrlMixin, UpstreamMixin, OrderedSitemapNode):
                 "pk",
             )
         )
-        for m in matches.annotate(
-            statistics_count=Count("statistics"), videos_count=Count("videos")
-        ):
+        matches = list(
+            matches.annotate(
+                statistics_count=Count("statistics"), videos_count=Count("videos")
+            )
+        )
+        Match.prime_round_datetimes(matches)
+        for m in matches:
             res.setdefault(m.get_date(tzinfo), []).append(m)
         return res
 
@@ -3188,26 +3200,65 @@ class Match(
         return self.date
 
     def get_datetime(self, tzinfo=None):
+        """
+        When this match kicks off.
+
+        A match with no time of its own takes the latest kick-off of the
+        scheduled matches in its round, and in its pool when it has one.
+        """
         res = self.datetime
         if res is None:
-            exclude = (
-                Q(pk=self.pk)
-                | Q(date__isnull=True)
-                | Q(time__isnull=True)
-                | Q(play_at__isnull=True)
-            )
-            # identify the matches which are in the same round as this match
-            siblings = Match.objects.exclude(exclude).filter(
-                stage=self.stage, round=self.round
-            )
-            # if we're part of a stage group, further filter the sibling list
-            if self.stage_group:
-                siblings = siblings.filter(stage_group=self.stage_group)
-            if siblings:
-                res = max([s.datetime for s in siblings])
+            if "_round_datetime" in self.__dict__:
+                res = self._round_datetime
+            else:
+                (res,) = self._latest_round_kickoffs([self])
         if res is not None and tzinfo is not None:
             return timezone.localtime(res, tzinfo)
         return res
+
+    @classmethod
+    def prime_round_datetimes(cls, matches):
+        """
+        Look up, in one query, the round kick-off that ``get_datetime`` gives
+        each match in ``matches`` that has no time of its own.
+
+        A draw that is not scheduled yet would otherwise cost a query for
+        every match on the page.
+        """
+        undated = [match for match in matches if match.datetime is None]
+        if undated:
+            for match, kickoff in zip(undated, cls._latest_round_kickoffs(undated)):
+                match._round_datetime = kickoff
+
+    @staticmethod
+    def _latest_round_kickoffs(matches):
+        """
+        The latest kick-off among the scheduled matches in the round of each
+        of ``matches``, in the same order; ``None`` where there is none.
+
+        A match in a pool looks only at its pool; a match in no pool looks at
+        its whole round.
+        """
+        scheduled = (
+            Match.objects.filter(
+                stage_id__in={match.stage_id for match in matches},
+                date__isnull=False,
+                time__isnull=False,
+                play_at__isnull=False,
+                datetime__isnull=False,
+            )
+            .order_by()
+            .values_list("stage_id", "round", "stage_group_id", "datetime")
+        )
+        latest = {}
+        for stage_id, round_, stage_group_id, kickoff in scheduled:
+            for key in {(stage_id, round_, None), (stage_id, round_, stage_group_id)}:
+                if key not in latest or kickoff > latest[key]:
+                    latest[key] = kickoff
+        return [
+            latest.get((match.stage_id, match.round, match.stage_group_id))
+            for match in matches
+        ]
 
     def forfeit(self, team, actor=None):
         """

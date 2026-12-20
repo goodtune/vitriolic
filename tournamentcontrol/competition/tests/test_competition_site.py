@@ -1410,6 +1410,172 @@ class DivisionViewQueryTests(WarmCachesMixin, TestCase):
 
 
 @override_settings(ROOT_URLCONF="tournamentcontrol.competition.tests.urls")
+class DivisionUndatedMatchQueryTests(WarmCachesMixin, TestCase):
+    """
+    A match with no time of its own is listed under the day of its round: the
+    latest kick-off of the scheduled matches in that round. Working that out
+    used to cost a query for every such match, so a division whose draw was
+    only partly scheduled got slower the more matches it had. The same query
+    budget now holds however many undated matches the division has.
+    """
+
+    KICKOFF = datetime(2025, 8, 22, 9, 0, tzinfo=ZoneInfo("UTC"))
+
+    @classmethod
+    def _division(cls, title, team_count, stage_count):
+        """
+        Build a division whose rounds each have one scheduled match, a day
+        apart, and leave every other match without a time.
+        """
+        division = build(
+            cls.season,
+            schemas.DivisionStructure(
+                title=title,
+                teams=[f"{title} {i}" for i in range(1, team_count + 1)],
+                draw_formats={"rr": round_robin_format(team_count)},
+                stages=[
+                    schemas.StageFixture(title=f"Stage {i}", draw_format_ref="rr")
+                    for i in range(1, stage_count + 1)
+                ],
+            ),
+        )
+        for stage in division.stages.all():
+            scheduled = set()
+            for match in stage.matches.order_by("round", "pk"):
+                if match.round in scheduled:
+                    continue
+                scheduled.add(match.round)
+                kickoff = cls.KICKOFF + timedelta(days=match.round)
+                match.play_at = cls.ground
+                match.date = kickoff.date()
+                match.time = kickoff.time()
+                match.datetime = kickoff
+                match.save()
+        return division
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.season = factories.SeasonFactory.create()
+        cls.competition = cls.season.competition
+        cls.ground = factories.GroundFactory.create(venue__season=cls.season)
+        # Four teams in one stage: three rounds, three undated matches.
+        cls.small_division = cls._division("Small", team_count=4, stage_count=1)
+        # Eight teams in three stages: 21 rounds, 63 undated matches.
+        cls.large_division = cls._division("Large", team_count=8, stage_count=3)
+
+    def test_undated_matches(self):
+        self.assertEqual(
+            [
+                self.small_division.matches.filter(datetime__isnull=True).count(),
+                self.large_division.matches.filter(datetime__isnull=True).count(),
+            ],
+            [3, 63],
+        )
+
+    def test_undated_match_listed_on_day_of_its_round(self):
+        (dates,) = self.small_division.matches_by_date().values()
+        self.assertEqual(
+            {day: [match.round for match in matches] for day, matches in dates.items()},
+            {
+                date(2025, 8, 23): [1, 1],
+                date(2025, 8, 24): [2, 2],
+                date(2025, 8, 25): [3, 3],
+            },
+        )
+
+    # The division page costs the same however many undated matches it has.
+    DIVISION_QUERIES = 10
+
+    def get_division(self, division):
+        self.warm_caches()
+        with self.assertNumQueries(self.DIVISION_QUERIES):
+            self.get_check_200(
+                "competition:division",
+                self.competition.slug,
+                self.season.slug,
+                division.slug,
+            )
+
+    def test_small_division_query_count(self):
+        self.get_division(self.small_division)
+
+    def test_large_division_query_count(self):
+        self.get_division(self.large_division)
+
+
+class MatchRoundDatetimeTests(TestCase):
+    """
+    A match with no time of its own takes the latest kick-off of the
+    scheduled matches in its round, looking only at its pool when it is in
+    one, and the same whether it is looked up alone or with the rest of a
+    listing.
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.stage = factories.StageFactory.create()
+        cls.pool_a = factories.StageGroupFactory.create(stage=cls.stage, title="A")
+        cls.pool_b = factories.StageGroupFactory.create(stage=cls.stage, title="B")
+        ground = factories.GroundFactory.create(venue__season=cls.stage.division.season)
+        early = datetime(2025, 8, 22, 9, 0, tzinfo=ZoneInfo("UTC"))
+        late = datetime(2025, 8, 22, 15, 0, tzinfo=ZoneInfo("UTC"))
+        for pool, kickoff in ((cls.pool_a, early), (cls.pool_b, late)):
+            factories.MatchFactory.create(
+                stage=cls.stage,
+                stage_group=pool,
+                round=1,
+                play_at=ground,
+                datetime=kickoff,
+            )
+        # Scheduled, but at no ground: not a time the round can borrow.
+        factories.MatchFactory.create(
+            stage=cls.stage,
+            round=1,
+            datetime=datetime(2025, 8, 22, 18, 0, tzinfo=ZoneInfo("UTC")),
+        )
+
+        def undated(**kwargs):
+            return factories.MatchFactory.create(
+                stage=cls.stage, datetime=None, date=None, time=None, **kwargs
+            )
+
+        cls.in_pool_a = undated(stage_group=cls.pool_a, round=1)
+        cls.in_pool_b = undated(stage_group=cls.pool_b, round=1)
+        cls.in_no_pool = undated(round=1)
+        cls.in_empty_round = undated(round=2)
+
+    def undated_matches(self):
+        return [
+            Match.objects.get(pk=match.pk)
+            for match in (
+                self.in_pool_a,
+                self.in_pool_b,
+                self.in_no_pool,
+                self.in_empty_round,
+            )
+        ]
+
+    EXPECTED = [
+        datetime(2025, 8, 22, 9, 0, tzinfo=ZoneInfo("UTC")),
+        datetime(2025, 8, 22, 15, 0, tzinfo=ZoneInfo("UTC")),
+        datetime(2025, 8, 22, 15, 0, tzinfo=ZoneInfo("UTC")),
+        None,
+    ]
+
+    def test_looked_up_alone(self):
+        self.assertEqual(
+            [match.get_datetime() for match in self.undated_matches()],
+            self.EXPECTED,
+        )
+
+    def test_looked_up_together(self):
+        matches = self.undated_matches()
+        with self.assertNumQueries(1):
+            Match.prime_round_datetimes(matches)
+            self.assertEqual([match.get_datetime() for match in matches], self.EXPECTED)
+
+
+@override_settings(ROOT_URLCONF="tournamentcontrol.competition.tests.urls")
 class DivisionFinalsQueryTests(WarmCachesMixin, TestCase):
     """
     Until a pool stage is over, its finals show placeholders such as
