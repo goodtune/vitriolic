@@ -5,7 +5,6 @@
 
 {% block table-headings %}
 	<th scope="col">{% trans "Name" %}</th>
-	<th scope="col" class="wb-num">{% trans "Age" %}</th>
 	<th scope="col" class="wb-num">{% trans "Played" %}</th>
 	<th scope="col" class="wb-num">{% trans "Scored" %}</th>
 	<th scope="col">{% trans "Debut" %}</th>
@@ -13,7 +12,6 @@
 
 {% block table-columns %}
 	{{ block.super }}
-	<td class="wb-num" data-label="{% trans "Age" %}">{{ obj.age|default_if_none:"–" }}</td>
 	<td class="wb-num" data-label="{% trans "Played" %}">{{ obj.stats_played|default_if_none:"–" }} / {{ obj.teams_count }}</td>
 	<td class="wb-num" data-label="{% trans "Scored" %}">{{ obj.stats_points|default_if_none:"–" }}</td>
 	<td data-label="{% trans "Debut" %}">{{ obj.debut|default_if_none:"–" }}</td>
@@ -28,4 +26,4 @@
 	{{ block.super }}
 {% endblock %}
 
-{% block empty-row-colspan %}6{% endblock %}
+{% block empty-row-colspan %}5{% endblock %}

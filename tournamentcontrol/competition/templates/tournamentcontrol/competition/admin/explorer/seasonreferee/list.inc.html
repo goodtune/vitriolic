@@ -3,13 +3,11 @@
 
 {% block table-headings %}
 	<th>{% trans "Referee" %}</th>
-	<th class="num">{% trans "Age" %}</th>
 	<th class="wide-only">{% trans "Club" %}</th>
 {% endblock %}
 
 {% block table-columns %}
 	<td class="title-cell"><a href="{{ obj.urls.edit }}">{% icon "referee" %}<span>{{ obj.person }}</span></a></td>
-	<td class="num">{{ obj.person.age|default_if_none:"&ndash;" }}</td>
 	<td class="wide-only">{{ obj.club }}</td>
 {% endblock %}
 
@@ -19,4 +17,4 @@
 	{% endif %}
 {% endblock %}
 
-{% block empty-row-colspan %}4{% endblock %}
+{% block empty-row-colspan %}3{% endblock %}

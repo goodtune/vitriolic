@@ -4352,7 +4352,6 @@ class CompetitionAdminComponent(AdminComponent):
                         "" if pa.number is None else pa.number,
                         pa.person.first_name.strip(),
                         pa.person.last_name.strip(),
-                        pa.person.date_of_birth,
                         pa.person.email,
                     )
                 )
@@ -4365,7 +4364,6 @@ class CompetitionAdminComponent(AdminComponent):
                         (
                             pa.person.first_name.strip(),
                             pa.person.last_name.strip(),
-                            pa.person.date_of_birth,
                             pa.person.email,
                         )
                     )

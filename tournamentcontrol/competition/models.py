@@ -8,7 +8,6 @@ from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 from cloudinary.models import CloudinaryField
-from dateutil.relativedelta import relativedelta
 from dateutil.rrule import MINUTELY, WEEKLY, rrule, rruleset
 from django import forms
 from django.conf import settings
@@ -63,7 +62,6 @@ from touchtechnology.common.db.models import (
 from touchtechnology.common.models import SitemapNodeBase
 from tournamentcontrol.competition._mediaupload import MediaMemoryUpload
 from tournamentcontrol.competition.constants import (
-    GENDER_CHOICES,
     SEASON_MODE_CHOICES,
     WIN_LOSE,
     ClubStatus,
@@ -458,8 +456,6 @@ class Club(AdminUrlMixin, SitemapNodeBase):
                 "competition_person"."uuid",
                 "competition_person"."first_name",
                 "competition_person"."last_name",
-                "competition_person"."gender",
-                "competition_person"."date_of_birth",
                 "competition_person"."club_id",
                 "competition_person"."user_id",
                 SUM("competition_simplescorematchstatistic"."played") AS "stats_played",
@@ -491,8 +487,6 @@ class Club(AdminUrlMixin, SitemapNodeBase):
                 "competition_person"."uuid",
                 "competition_person"."first_name",
                 "competition_person"."last_name",
-                "competition_person"."gender",
-                "competition_person"."date_of_birth",
                 "competition_person"."club_id",
                 "competition_person"."user_id",
                 "%(user)s"."id"
@@ -577,13 +571,7 @@ class Person(AdminUrlMixin, models.Model):
     first_name = models.CharField(max_length=50)
     last_name = models.CharField(max_length=50)
 
-    gender = models.CharField(max_length=1, choices=GENDER_CHOICES)
-    date_of_birth = DateField(blank=True, null=True)
-
     email = models.EmailField(blank=True)
-    home_phone = models.CharField(max_length=30, blank=True)
-    work_phone = models.CharField(max_length=30, blank=True)
-    mobile_phone = models.CharField(max_length=30, blank=True)
 
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL, blank=True, null=True, on_delete=SET_NULL
@@ -618,12 +606,6 @@ class Person(AdminUrlMixin, models.Model):
     @property
     def get_full_name(self):
         return f"{self.last_name}, {self.first_name}"
-
-    @cached_property
-    def age(self):
-        if self.date_of_birth:
-            age = relativedelta(timezone.now().date(), self.date_of_birth)
-            return age.years
 
     @cached_property
     def teams(self):

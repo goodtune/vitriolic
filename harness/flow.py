@@ -1059,7 +1059,6 @@ def step_4_clubs_and_people(page: Page, state: State) -> str:
         follow(state, "/person/add/", "the People tab has no link to add a person")
         type_into(state, "first_name", first)
         type_into(state, "last_name", state.name("Fairwind"))
-        choose(state, "gender", "Female")
         save(state)
         label = person_label(state, first)
         see(state, label, "members")

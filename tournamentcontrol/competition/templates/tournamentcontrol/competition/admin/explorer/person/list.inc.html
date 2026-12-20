@@ -3,7 +3,6 @@
 
 {% block table-headings %}
 	<th>{% trans "Name" %}</th>
-	<th class="num">{% trans "Age" %}</th>
 	<th class="num">{% trans "Played" %}</th>
 	<th class="num wide-only">{% trans "Scored" %}</th>
 	<th class="wide-only">{% trans "Debut" %}</th>
@@ -11,7 +10,6 @@
 
 {% block table-columns %}
 	{{ block.super }}
-	<td class="num">{{ obj.age|default_if_none:"&ndash;" }}</td>
 	<td class="num">{{ obj.stats_played|default_if_none:"&ndash;" }} / {{ obj.teams_count }}</td>
 	<td class="num wide-only">{{ obj.stats_points|default_if_none:"&ndash;" }}</td>
 	<td class="wide-only">{{ obj.debut|default_if_none:"&ndash;" }}</td>
@@ -29,4 +27,4 @@
 	{{ block.super }}
 {% endblock %}
 
-{% block empty-row-colspan %}6{% endblock %}
+{% block empty-row-colspan %}5{% endblock %}

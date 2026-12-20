@@ -1229,12 +1229,7 @@ class GoodViewTests(TestCase):
             data = {
                 "first_name": "Alice",
                 "last_name": "User",
-                "gender": "F",
-                "date_of_birth": "1983-04-27",
                 "email": "",
-                "home_phone": "",
-                "work_phone": "",
-                "mobile_phone": "",
                 "user": "",
                 "merge": member2.pk,
                 "keep_old": "false",
@@ -1245,11 +1240,9 @@ class GoodViewTests(TestCase):
         # Check the database state after the merge.
         self.assertCountEqual(
             [
-                ("Alice", "User", member2.user.pk, "F", date(1983, 4, 27)),
+                ("Alice", "User", member2.user.pk),
             ],
-            club.members.values_list(
-                "first_name", "last_name", "user", "gender", "date_of_birth"
-            ),
+            club.members.values_list("first_name", "last_name", "user"),
         )
 
     def test_transfer_person(self):
@@ -1515,7 +1508,6 @@ class RegistrationFormTests(TestCase):
                 club=self.club,
                 user__first_name="Playa",
                 user__last_name="McPlay",
-                date_of_birth=date(2002, 12, 25),
                 email="playa@example.com",
             ),
         )
@@ -1539,12 +1531,12 @@ class RegistrationFormTests(TestCase):
         self.assertResponseContains(
             self.by_shell(
                 workbook=(
-                    "<tr><td>7</td><td>Playa</td><td>McPlay</td><td>25/12/2002</td>"
+                    "<tr><td>7</td><td>Playa</td><td>McPlay</td>"
                     '<td>playa@example.com</td><td class="signature"></td></tr>'
                 ),
                 explorer=(
                     '<tr><td class="num">7</td><td>Playa</td><td>McPlay</td>'
-                    "<td>25/12/2002</td><td>playa@example.com</td>"
+                    "<td>playa@example.com</td>"
                     '<td class="signature"></td></tr>'
                 ),
             )

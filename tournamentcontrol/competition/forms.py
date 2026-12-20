@@ -584,19 +584,33 @@ class ClubEditForm(BootstrapFormControlMixin, ModelForm):
 
 
 class PersonEditForm(BootstrapFormControlMixin, ModelForm):
+    uuid = forms.UUIDField(
+        label=_("UUID"),
+        disabled=True,
+        required=False,
+        help_text=_(
+            "Identifies this person to other systems, which link their own "
+            "records of them to it."
+        ),
+    )
+
     class Meta:
         model = Person
         fields = (
             "first_name",
             "last_name",
-            "gender",
-            "date_of_birth",
             "email",
-            "home_phone",
-            "work_phone",
-            "mobile_phone",
             "user",
         )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # A person has no identifier to show until they are saved: an unsaved
+        # instance's default is not the one the saved record will have.
+        if self.instance._state.adding:
+            del self.fields["uuid"]
+        else:
+            self.fields["uuid"].initial = self.instance.pk
 
 
 class PersonMergeForm(PersonEditForm):
