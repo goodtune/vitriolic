@@ -105,6 +105,9 @@ tournamentcontrol/competition/upstream/
 A division is created with a points formula from the provider's ladder template when one is available (MySideline publishes one per competition; revolutioniseSPORT's is inferred from the ladder totals), or the TFA standard ladder (`3*win + 2*draw + 1*loss + 3*bye + 3*forfeit_for`) otherwise; the forfeit score defaults from the template too.
 Ladder configuration is not overwritten by later syncs and may be changed freely.
 When defaults were applied the synchronisation says so in its warnings.
+The synchronisation never sets *games per day*, which only the draw generator uses, so a linked division may be edited without it.
+Left empty, it keeps the value it has.
+A detached division needs it again.
 A division or team created by hand with the same title as a remote one is *adopted* (linked) on the first synchronisation rather than duplicated, so ladder settings can be prepared before linking a season.
 A division or team that an earlier synchronisation detached is adopted again when the provider lists it once more: it is found by the remote name it kept (`upstream_title`), so a local title does not stop it, and the local title is kept.
 A detached match has no name, so it is adopted again when a listed match has the same stage, round, home team and away team; a fixture with a team still to be decided is not adopted.

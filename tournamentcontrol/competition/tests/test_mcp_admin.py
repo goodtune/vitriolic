@@ -3825,9 +3825,14 @@ class AdminMCPHTTPTests(AdminFixtureMixin, TestCase):
             by_name["delete_season_stream_event"]["annotations"]["destructiveHint"],
             True,
         )
+        # mcp 2.4 no longer adds the generated "title" to a property, so
+        # only the type and format are compared.
+        start = by_name["create_season_stream_event"]["inputSchema"]["properties"][
+            "start"
+        ]
         self.assertEqual(
-            by_name["create_season_stream_event"]["inputSchema"]["properties"]["start"],
-            {"format": "date-time", "title": "Start", "type": "string"},
+            {key: start.get(key) for key in ("format", "type")},
+            {"format": "date-time", "type": "string"},
         )
         self.assertEqual(
             by_name["create_season"]["inputSchema"]["properties"]["mode"]["enum"],
