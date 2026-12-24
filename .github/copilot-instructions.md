@@ -111,7 +111,7 @@ See `docs/migrations.md`.
 
 ### Test organization
 - **Class-level data goes in `setUpTestData`** - never override `setUpClass`; if one must be, it has to call `super()` first or the class's transaction is never opened
-- **No management commands for tests** - use regular unit tests instead
+- **No management commands for tests** - use regular unit tests instead; the one exception is the harness, for [screenshots](#taking-screenshots)
 - **Remove utility function calls from integration tests** - test through the actual usage paths
 - **Focus on user-facing behavior** - test how features work in practice, not internal implementation details
 
@@ -152,6 +152,21 @@ The E2E workflow publishes on a pull request, as a pull request artifact in its 
   A name that matches no screenshot is listed as not taken, and does not fail the check.
   Each shell's artifact on the pull request is named `e2e-screenshots-<shell>`, and a short comment links to it.
   Every screenshot stays in the `e2e-screenshots-<shell>` workflow artifact.
+
+### Taking screenshots
+
+Take your own screenshots of a new or changed page with the local harness.
+`harness/README.md` says what it needs; the example name `pr` can be any name.
+
+- Set up once: `harness/pg.sh start`, `harness/db.sh pr`, `harness/seed.sh pr`, then `harness/serve.sh pr 8300`.
+  Run `harness/stop.sh pr` when you are done.
+- An admin page: `harness/shots.sh --name pr --only <page> --widths 1440 --no-video`.
+  The page names are in `state/pr/pages.json` under the state root after the first run.
+- A public view, or a state that only a test sets up: `harness/test.sh pr e2e -- e2e/<test>.py`.
+  It needs the database but not the seed or the server; set `SCREENSHOTS_DIR` to an absolute path to choose where the pictures go.
+- Use only the harness seed or the test factories, never a deployment's database or copied production data.
+- The harness runs `manage.py` for you.
+  This is the one allowed exception to the rule against running management commands.
 
 ### E2E test guidelines
 - **Docstrings**: All E2E test methods must have docstrings explaining purpose, prerequisites, expected behavior, and current limitations

@@ -7,6 +7,7 @@
 # and belong to this checkout (db.sh); Django makes its own
 # test_vitriolic_<name> database beside it.
 # Set PLAYWRIGHT_CHROMIUM_EXECUTABLE to use a browser that is already installed.
+# Set SCREENSHOTS_DIR to an absolute path to choose where e2e screenshots go.
 set -euo pipefail
 
 # shellcheck source=lib.sh
@@ -48,10 +49,11 @@ case "$mode" in
         ;;
     e2e)
         # The e2e environment declares its own docker and setenv, so the
-        # overrides name it; its setenv is replaced to drop the Redis backend.
+        # overrides name it; its setenv is replaced to drop the Redis backend,
+        # and the demo host name comes from harness_env instead.
         COMPOPS_EVENTS_BACKEND=memory exec tox -e e2e \
             --override testenv:e2e.docker= \
-            --override testenv:e2e.passenv=DATABASE_URL,DB_5432_TCP_PORT,ADMIN_SHELL,COMPOPS_EVENTS_BACKEND,PLAYWRIGHT_CHROMIUM_EXECUTABLE \
+            --override testenv:e2e.passenv=DATABASE_URL,DB_5432_TCP_PORT,ADMIN_SHELL,COMPOPS_EVENTS_BACKEND,PLAYWRIGHT_CHROMIUM_EXECUTABLE,SCREENSHOTS_DIR,VITRIOLIC_DEMO_HOSTNAME \
             --override 'testenv:e2e.setenv=DJANGO_ALLOW_ASYNC_UNSAFE=1' \
             ${1+-- "$@"}
         ;;
