@@ -793,16 +793,7 @@ def generate_pdf_grid(
     to ``extra_context``, with the ``date`` as a ``datetime.date``. Any other
     keyword arguments are handed to ``prince``.
     """
-    if isinstance(season_pk, Season):
-        # Queued by a web process on the previous release, which sent the
-        # instance itself (under pickle). Accepted for this release only.
-        logger.warning(
-            "generate_pdf_grid was given a Season instance; pass its primary "
-            "key. Season instances will not be accepted in a later release."
-        )
-        season = season_pk
-    else:
-        season = Season.objects.select_related("competition").get(pk=season_pk)
+    season = Season.objects.select_related("competition").get(pk=season_pk)
     date = _as_date(date)
     extra_context = dict(extra_context or {})
     extra_context["season"] = season
