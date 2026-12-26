@@ -5,7 +5,8 @@ from functools import wraps
 from urllib.parse import ParseResult
 
 from dateutil.parser import parse
-from django.db.models import Count, Prefetch
+from django.db.models import Count, Prefetch, Q
+from django.db.models.functions import Lower
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils.cache import patch_cache_control, patch_vary_headers
@@ -453,10 +454,28 @@ def competition_by_slug(f, *a, **kw):
             if season_slug:
                 kwargs["season"] = season
 
-                # List of clubs participating in this season.
-                kwargs["clubs"] = competition.clubs.filter(
-                    teams__division__season=season
-                ).distinct()
+                # List of clubs participating in this season, through a
+                # division the user may see: a club whose only teams are
+                # in a draft division would otherwise reveal the draw
+                # being prepared. visible_divisions() marks the response
+                # a preview when a draft division is among them, so a
+                # previewer's club list is never stored by a shared
+                # cache and served to the public. Each club carries its
+                # team_count in those same divisions, and the list is
+                # ordered by title (case-insensitively, slug breaking
+                # ties), all in the one query that reads the list.
+                divisions = visible_divisions(request, season)
+                kwargs["clubs"] = (
+                    competition.clubs.filter(teams__division__in=divisions)
+                    .annotate(
+                        team_count=Count(
+                            "teams",
+                            filter=Q(teams__division__in=divisions),
+                            distinct=True,
+                        )
+                    )
+                    .order_by(Lower("title"), "slug")
+                )
 
                 # We should deprecate this if it is unused in templates.
                 kwargs["other_seasons"] = competition.seasons.navigation().exclude(
