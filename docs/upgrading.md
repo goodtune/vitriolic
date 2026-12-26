@@ -1,5 +1,10 @@
 # Upgrading from 4.x
 
+## `generate_pdf_grid` takes a primary key
+
+The `generate_pdf_grid` task no longer accepts a `Season` instance as its first argument.
+Pass the season's primary key, and the date as an ISO `YYYY-MM-DD` string.
+
 ## The admin has shells
 
 From 5.0 the admin is drawn by a *shell*: a complete set of templates, styles, scripts and icons.
