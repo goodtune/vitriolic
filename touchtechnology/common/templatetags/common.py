@@ -74,6 +74,10 @@ version_re = re.compile(
 
 register = Library()
 
+# Where the ``navigation`` tags of one template render keep the site-wide lists
+# of menu items they have loaded, by the deepest level each one holds.
+NAVIGATION_TREES_KEY = "touchtechnology.common.navigation_trees"
+
 
 @register.filter
 def at_a_time(i, n):
@@ -225,7 +229,8 @@ class NavigationNode(Node):
                 for k, v in self.kwargs.items()
             ]
         )
-        return do_navigation(**r_kwargs)
+        trees = context.render_context.setdefault(NAVIGATION_TREES_KEY, {})
+        return do_navigation(trees=trees, **r_kwargs)
 
 
 def do_navigation(
@@ -235,6 +240,7 @@ def do_navigation(
     current_node=None,
     expand_all_nodes=None,
     template_name=None,
+    trees=None,
     **kwargs,
 ):
     if sentry_sdk is not None:
@@ -255,78 +261,15 @@ def do_navigation(
             current_node=current_node,
             expand_all_nodes=expand_all_nodes,
             template_name=template_name,
+            trees=trees,
             **kwargs,
         )
 
 
-def _do_navigation(
-    root=None,
-    start_at=None,
-    stop_at=None,
-    current_node=None,
-    expand_all_nodes=None,
-    template_name=None,
-    **kwargs,
-):
-    nodes = SitemapNode._tree_manager.select_related("content_type", "parent")
-
-    if template_name is None:
-        template_name = "touchtechnology/common/templatetags/navigation.html"
-
-    if expand_all_nodes is None:
-        expand_all_nodes = False
-
-    logger.debug("======== do_navigation ========")
-    logger.debug("template_name: %r", template_name)
-    logger.debug("expand_all_nodes: %r", expand_all_nodes)
-    logger.debug("current_node: %r", current_node)
-
-    if root is not None:
-        if isinstance(root, str):
-            try:
-                root = resolve(root).kwargs.get("node")
-            except Resolver404:
-                root = resolve(reverse(root)).kwargs.get("node")
-
-        logger.debug("root: %r", root)
-
-        try:
-            nodes = root.get_descendants(include_self=True)
-        except AttributeError:
-            nodes = SitemapNode.objects.none()
-
-        if (
-            current_node is not None
-            and current_node.tree_id == root.tree_id
-            and root.lft < current_node.lft
-            and not expand_all_nodes
-        ):
-            nodes = tree_for_node(current_node)
-
-    elif current_node is not None and not expand_all_nodes:
-        nodes = tree_for_node(current_node)
-
-    logger.debug("nodes: %r", nodes)
-
-    # make sure we hide any nodes that are in a hidden part of the tree: those
-    # which lie within the subtree of a hidden (or disabled) node of ``nodes``.
-    # The database is asked whether each node lies within a hidden one, rather
-    # than being asked for the hidden nodes first, because every page renders
-    # several of these tags and each extra query is paid on every request.
-    nodes_hidden_from_navigation = nodes.filter(
-        Q(hidden_from_navigation=True) | Q(enabled=False)
-    )
-
-    within_hidden_node = nodes_hidden_from_navigation.filter(
-        tree_id=OuterRef("tree_id"),
-        lft__lte=OuterRef("lft"),
-        rght__gte=OuterRef("lft"),
-    ).order_by()
-
-    nodes = nodes.exclude(Exists(within_hidden_node))
-
-    logger.debug("nodes[cleaned]: %r", nodes)
-
+def _navigation_tree(nodes):
+    """
+    The list of menu items in ``nodes``, in tree order, each with its address.
+    """
     # flatten the list of nodes to a list, sorted so that parents
     # always appear before their children in the URL precompute loop.
     tree = sorted(nodes, key=operator.attrgetter("tree_id", "lft"))
@@ -350,14 +293,102 @@ def _do_navigation(
         _url_cache[node.pk] = url
         node._cached_absolute_url = url
 
+    return tree
+
+
+def _do_navigation(
+    root=None,
+    start_at=None,
+    stop_at=None,
+    current_node=None,
+    expand_all_nodes=None,
+    template_name=None,
+    trees=None,
+    **kwargs,
+):
+    nodes = SitemapNode._tree_manager.select_related("content_type", "parent")
+    site_wide = True
+
+    if template_name is None:
+        template_name = "touchtechnology/common/templatetags/navigation.html"
+
+    if expand_all_nodes is None:
+        expand_all_nodes = False
+
+    logger.debug("======== do_navigation ========")
+    logger.debug("template_name: %r", template_name)
+    logger.debug("expand_all_nodes: %r", expand_all_nodes)
+    logger.debug("current_node: %r", current_node)
+
     if current_node is None and not expand_all_nodes:
         stop_at = max(start_at or 0, stop_at or 0, 0)
 
+    if root is not None:
+        site_wide = False
+
+        if isinstance(root, str):
+            try:
+                root = resolve(root).kwargs.get("node")
+            except Resolver404:
+                root = resolve(reverse(root)).kwargs.get("node")
+
+        logger.debug("root: %r", root)
+
+        try:
+            nodes = root.get_descendants(include_self=True)
+        except AttributeError:
+            nodes = SitemapNode.objects.none()
+
+        if (
+            current_node is not None
+            and current_node.tree_id == root.tree_id
+            and root.lft < current_node.lft
+            and not expand_all_nodes
+        ):
+            nodes = tree_for_node(current_node)
+
+    elif current_node is not None and not expand_all_nodes:
+        site_wide = False
+        nodes = tree_for_node(current_node)
+
+    logger.debug("nodes: %r", nodes)
+
+    # make sure we hide any nodes that are in a hidden part of the tree: those
+    # which lie within the subtree of a hidden (or disabled) node of ``nodes``.
+    # The database is asked whether each node lies within a hidden one, rather
+    # than being asked for the hidden nodes first, because every page renders
+    # several of these tags and each extra query is paid on every request.
+    nodes_hidden_from_navigation = nodes.filter(
+        Q(hidden_from_navigation=True) | Q(enabled=False)
+    )
+
+    within_hidden_node = nodes_hidden_from_navigation.filter(
+        tree_id=OuterRef("tree_id"),
+        lft__lte=OuterRef("lft"),
+        rght__gte=OuterRef("lft"),
+    ).order_by()
+
+    nodes = nodes.exclude(Exists(within_hidden_node))
+
+    logger.debug("nodes[cleaned]: %r", nodes)
+
+    # An item's ancestors are all above it, so leaving out the levels below
+    # ``stop_at`` keeps every item needed to work out a URL. ``start_at``
+    # is applied to the list instead: the levels above it are those ancestors.
+    if stop_at is not None:
+        nodes = nodes.filter(level__lte=stop_at)
+
+    # The lists in ``trees`` are shared with the other tags of this render, so
+    # build new lists from them rather than changing them in place.
+    if site_wide and trees is not None:
+        if stop_at not in trees:
+            trees[stop_at] = _navigation_tree(nodes)
+        tree = trees[stop_at]
+    else:
+        tree = _navigation_tree(nodes)
+
     if start_at is not None:
         tree = [n for n in tree if n.level >= start_at]
-
-    if stop_at is not None:
-        tree = [n for n in tree if n.level <= stop_at]
 
     if not expand_all_nodes and current_node is not None:
 
