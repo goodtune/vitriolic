@@ -6,6 +6,7 @@ from unittest.mock import patch
 import django
 from django.contrib.auth.models import Group
 from django.contrib.contenttypes.models import ContentType
+from django.db.models.signals import post_init
 from django.template import Context, Template, engines
 from django.template.engine import Engine
 from django.test.utils import override_settings
@@ -292,6 +293,94 @@ class NavigationTest(TestCase):
             </ul>
             """,
         )
+
+    def test_tags_without_a_current_node_share_the_tree(self):
+        # A page with no node of its own, such as a 404, draws the same
+        # menus as any other.
+        template = Template(
+            "{% load common %}"
+            "{% navigation current_node=node stop_at=0 %}"
+            "{% navigation root=node.get_root current_node=node"
+            " expand_all_nodes=1 start_at=1 stop_at=5 %}"
+            "{% navigation start_at=0 stop_at=0 %}"
+        )
+        with self.assertNumQueries(2):
+            template.render(Context())
+
+    def test_the_tree_is_shared_with_the_template_extended(self):
+        base = Template(
+            "{% load common %}{% navigation %}{% block sidebar %}{% endblock %}"
+        )
+        template = Template(
+            "{% extends base %}{% load common %}"
+            "{% block sidebar %}{% navigation %}{% endblock %}"
+        )
+        with self.assertNumQueries(1):
+            value = template.render(Context({"base": base}))
+        self.assertEqual(value.count("Contact Us"), 2)
+
+    def test_a_second_render_loads_the_tree_again(self):
+        template = Template("{% load common %}{% navigation %}{% navigation %}")
+        with self.assertNumQueries(1):
+            template.render(Context())
+        self.contact.title = "Get in touch"
+        self.contact.save()
+        with self.assertNumQueries(1):
+            value = template.render(Context())
+        self.assertEqual(value.count("Get in touch"), 2)
+
+    def test_only_the_levels_a_menu_shows_are_loaded(self):
+        loaded = []
+
+        def record(sender, instance, **kwargs):
+            loaded.append(instance.title)
+
+        template = Template("{% load common %}{% navigation start_at=0 stop_at=0 %}")
+        post_init.connect(record, sender=SitemapNode)
+        self.addCleanup(post_init.disconnect, record, sender=SitemapNode)
+        template.render(Context())
+        self.assertCountEqual(loaded, ["Home Page", "About Us", "Contact Us"])
+
+    def test_an_item_keeps_its_address_when_its_ancestors_are_not_shown(self):
+        template = Template("{% load common %}{% navigation start_at=2 stop_at=2 %}")
+        value = template.render(Context())
+        self.assertIn('href="/about/people/goodtune/"', value)
+        self.assertNotIn('href="/about/people/"', value)
+
+    def test_a_root_below_the_top_of_the_tree(self):
+        people = SitemapNode.objects.get(pk=self.about_people.pk)
+        template = Template(
+            "{% load common %}"
+            "{% navigation root=root current_node=node start_at=1 stop_at=2 %}"
+        )
+        value = template.render(Context({"root": people, "node": people}))
+        self.assertIn('href="/about/people/"', value)
+        self.assertIn('href="/about/people/goodtune/"', value)
+        self.assertNotIn("Our Work", value)
+        self.assertNotIn("Fred Nurks", value)
+
+    def test_menus_drawn_together_match_menus_drawn_alone(self):
+        tags = [
+            "{% navigation %}",
+            "{% navigation start_at=0 stop_at=0 %}",
+            "{% navigation start_at=1 stop_at=1 %}",
+            "{% navigation expand_all_nodes=1 %}",
+            "{% navigation current_node=node stop_at=0 %}",
+            "{% navigation current_node=node expand_all_nodes=1 %}",
+            "{% navigation root=root current_node=node"
+            " expand_all_nodes=1 start_at=1 stop_at=5 %}",
+        ]
+
+        def render(source):
+            context = Context(
+                {
+                    "root": SitemapNode.objects.get(pk=self.about.pk),
+                    "node": SitemapNode.objects.get(pk=self.about_people.pk),
+                }
+            )
+            return Template("{% load common %}" + source).render(context)
+
+        self.assertEqual(render("".join(tags)), "".join(render(t) for t in tags))
 
 
 class NavigationQueryPerformanceTest(TestCase):
