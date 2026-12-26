@@ -17,6 +17,7 @@ from test_plus import TestCase
 
 from tournamentcontrol.competition.models import Competition, Division, Season
 from tournamentcontrol.competition.query import can_preview
+from tournamentcontrol.competition.sites import competition as competition_site
 from tournamentcontrol.competition.tests import factories
 
 TZ = ZoneInfo("Australia/Brisbane")
@@ -297,6 +298,97 @@ class PublicPageTests(VisibilityFixture):
         self.assertPreview(self.last_response)
         self.get("competition:season-thumbnail", **SEASON)
         self.assert_http_404_not_found()
+
+
+@override_settings(ROOT_URLCONF="tournamentcontrol.competition.tests.urls")
+class SeasonNavigationListTests(VisibilityFixture):
+    """
+    Every season navigation list applies the public rule for everybody: an
+    enabled season is listed and a disabled one is not, even though a
+    disabled season remains reachable by address to those who may preview
+    it. Whole-site caching makes per-user lists risky, so editors reach a
+    hidden season by its address or from the admin.
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        Season.objects.filter(pk=cls.season.pk).update(title="Current Season")
+        cls.other_season = factories.SeasonFactory.create(
+            competition=cls.competition,
+            title="Other Public Season",
+            slug="other-public",
+            slug_locked=True,
+            enabled=True,
+        )
+        cls.hidden_season = factories.SeasonFactory.create(
+            competition=cls.competition,
+            title="Hidden Season",
+            slug="hidden-season",
+            slug_locked=True,
+            enabled=False,
+        )
+
+    def test_index_lists_only_public_seasons(self):
+        for user in ("anonymous", "superuser"):
+            with self.subTest(user=user):
+                response = self.fetch(user, "competition:index")
+                self.assert_http_200_ok(response)
+                content = response.content.decode()
+                self.assertIn("Current Season", content)
+                self.assertIn("Other Public Season", content)
+                self.assertNotIn("Hidden Season", content)
+
+    def test_competition_page_lists_only_public_seasons(self):
+        response = self.fetch(
+            "anonymous", "competition:competition", competition="pacific-cup"
+        )
+        self.assert_http_200_ok(response)
+        content = response.content.decode()
+        self.assertIn("Current Season", content)
+        self.assertIn("Other Public Season", content)
+        self.assertNotIn("Hidden Season", content)
+
+    def test_index_seasons_come_from_the_one_prefetch(self):
+        # The index list is CompetitionSite.competitions: the competitions,
+        # then their seasons in a single prefetch. public() is a filter in
+        # that prefetch, so hiding a disabled season costs no extra query.
+        with self.assertNumQueries(2):
+            slugs = {
+                season.slug
+                for competition in competition_site.competitions
+                for season in competition.seasons.all()
+            }
+        self.assertEqual(slugs, {"pc26", "other-public"})
+
+    def test_competition_page_seasons_are_prefetched(self):
+        # competition_by_slug prefetches the competition's seasons with
+        # navigation().public(); reading the list the template loops over
+        # asks nothing more of the database.
+        response = self.fetch(
+            "anonymous", "competition:competition", competition="pacific-cup"
+        )
+        self.assert_http_200_ok(response)
+        with self.assertNumQueries(0):
+            slugs = {
+                season.slug
+                for season in response.context["competition"].seasons.all()
+            }
+        self.assertEqual(slugs, {"pc26", "other-public"})
+
+    def test_season_page_seasons_context_lists_only_public_seasons(self):
+        response = self.fetch("anonymous", "competition:season", **SEASON)
+        self.assert_http_200_ok(response)
+        with self.assertNumQueries(1):
+            slugs = {season.slug for season in response.context["seasons"]}
+        self.assertEqual(slugs, {"pc26", "other-public"})
+
+    def test_season_page_other_seasons_context_lists_only_public_seasons(self):
+        response = self.fetch("anonymous", "competition:season", **SEASON)
+        self.assert_http_200_ok(response)
+        with self.assertNumQueries(1):
+            slugs = {season.slug for season in response.context["other_seasons"]}
+        self.assertEqual(slugs, {"other-public"})
 
 
 @override_settings(ROOT_URLCONF="tournamentcontrol.competition.tests.live_urls")
