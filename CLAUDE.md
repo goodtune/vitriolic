@@ -40,6 +40,21 @@ This is a Django-based repository providing reusable applications for sporting c
 - Show nothing for a change with no visual effect: write no selection line.
 - If a change cannot be explained in plain English in under 200 words, add a Mermaid diagram to the description and keep the words to 200 at most.
 
+### Taking screenshots
+
+Take your own screenshots of a new or changed page with the local harness.
+`harness/README.md` says what it needs; the example name `pr` can be any name.
+
+- Set up once: `harness/pg.sh start`, `harness/db.sh pr`, `harness/seed.sh pr`, then `harness/serve.sh pr 8300`.
+  Run `harness/stop.sh pr` when you are done.
+- An admin page: `harness/shots.sh --name pr --only <page> --widths 1440 --no-video`.
+  The page names are in `state/pr/pages.json` under the state root after the first run.
+- A public view, or a state that only a test sets up: `harness/test.sh pr e2e -- e2e/<test>.py`.
+  It needs the database but not the seed or the server; set `SCREENSHOTS_DIR` to an absolute path to choose where the pictures go.
+- Use only the harness seed or the test factories, never a deployment's database or copied production data.
+- The harness runs `manage.py` for you.
+  This is the one allowed exception to the rule against running management commands.
+
 ### Running tests
 
 - Run `tox -l` to list the environments.
@@ -69,11 +84,11 @@ This is a Django-based repository providing reusable applications for sporting c
 - Build strings with f-strings, except logger calls (printf-style lazy arguments), SQL placeholders and `_()` strings; modernise `%`, `.format()` and `super(Class, self)` only in files the PR already modifies
 - Use ORM relations instead of manual queries
 - Never perform `git add .` - always be explicit about the files you add
-- Never make up ways to run the tests, follow the instructions
+- Never make up ways to run the tests, follow the instructions (`harness/test.sh` is allowed for [screenshots](#taking-screenshots))
 - Python `import` statements must ALWAYS appear at the head of a file.
   The ONLY exception is if doing so would create a cycle, but you should try to remove the cycle first
 - Never run Python scripts directly using `python script.py` - always use the proper Django management command interface or test framework
-- Never try to run Django management commands, this is a library, not a Django project
+- Never try to run Django management commands, this is a library, not a Django project; the one exception is the harness, for [screenshots](#taking-screenshots)
 - Write Markdown files one sentence per line, in Australian English, with headings in sentence case; run `tox -e vale` on any Markdown you change (see `docs/style.md`)
 - In pull request descriptions, issues and comments keep each paragraph on one line: GitHub shows every line break there as a break
 

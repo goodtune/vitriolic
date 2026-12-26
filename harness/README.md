@@ -204,6 +204,7 @@ So a capture always shows the seed alone, and runs of one entry or of two can be
 | `ADMIN_SHELL` | `workbook` | The shell the admin wears, `workbook` or `explorer`; `serve.sh --shell` sets it for the server, and `test.sh` passes it through to the tests, which run under it. |
 | `HTMX_ADMIN_TABS` | `0` | Load tabs over HTMX; `serve.sh --htmx-tabs` sets it. |
 | `PLAYWRIGHT_CHROMIUM_EXECUTABLE` | unset | `test.sh e2e` passes it through, to use a browser that is already installed. |
+| `SCREENSHOTS_DIR` | `tests/screenshots` | Where `test.sh e2e` writes the tests' screenshots. Give an absolute path: a relative one is taken from `tests/`. |
 
 `harness_env` also sets `DATABASE_URL`, `DB_5432_TCP_PORT`, `MEDIA_ROOT`, `COMPOPS_EVENTS_BACKEND=memory` and `PYTHONUNBUFFERED=1`.
 
