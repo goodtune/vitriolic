@@ -156,8 +156,7 @@ Returns matches grouped by date with live streaming capabilities.
       },
       "external_identifier": "youtube_broadcast_id",
       "live_stream": true,
-      "live_stream_bind": "stream_key",
-      "live_stream_thumbnail": "/media/thumbnails/match.jpg"
+      "live_stream_bind": "stream_key"
     }
   ]
 }
