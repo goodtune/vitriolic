@@ -235,7 +235,8 @@ class CompetitionSite(Application):
 
     @property
     def competitions(self):
-        seasons = Season.objects.navigation()
+        # The public ones, for everybody (see SeasonQuerySet.navigation).
+        seasons = Season.objects.navigation().public()
         return self._competitions.prefetch_related(Prefetch("seasons", seasons))
 
     def index(self, request, **kwargs):

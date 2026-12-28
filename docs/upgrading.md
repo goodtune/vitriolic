@@ -306,6 +306,19 @@ Superusers, and staff who may change seasons or divisions, see them as a preview
 Templates need no change.
 See [What the public site shows](visibility.md).
 
+## Navigation lists leave out hidden seasons and divisions
+
+The season lists of `CompetitionSite.competitions` and the competition page, and `seasons` in the template context, no longer hold a disabled season, for anyone, staff included.
+`divisions` on a division's pages no longer holds a draft division.
+A template that already checks `season.enabled` in its loop may drop the check.
+An `{% empty %}` message now shows for a competition with no enabled season, where such a check left a blank.
+
+`other_seasons` is gone from the template context: use `seasons`, and skip the one marked `current`.
+
+Staff reach a disabled season from the admin, or by its address if they may preview it.
+A template that loops over `competition.seasons.all` on a season's pages or below is still not filtered: use `seasons` or `competition.seasons.public` there.
+See [What the public site shows](visibility.md#navigation-lists).
+
 ## The REST API and the MCP tools leave out hidden seasons and divisions
 
 REST API v1 no longer serves a disabled competition, a disabled season or a draft division, nor what is in them: its lists leave them out and their addresses answer 404.

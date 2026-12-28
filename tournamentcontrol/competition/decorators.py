@@ -422,8 +422,11 @@ def competition_by_slug(f, *a, **kw):
 
                 # So we can build a navigation hierarchy, select extra
                 # column which tells us if the division in a list of
-                # divisions is the current scope.
-                kwargs["divisions"] = season.divisions.extra(
+                # divisions is the current scope. It holds the public ones
+                # for everybody, as every navigation list does (see
+                # SeasonQuerySet.navigation), so a previewed draft division
+                # is not in it.
+                kwargs["divisions"] = season.divisions.public().extra(
                     select={"current": "id = %s"},
                     select_params=(division.pk,),
                 )
@@ -441,9 +444,11 @@ def competition_by_slug(f, *a, **kw):
                 competition = season.competition
 
             else:
+                # The seasons to list on the page: the public ones, for
+                # everybody (see SeasonQuerySet.navigation).
                 competition = get_object_or_404(
                     manager.prefetch_related(
-                        Prefetch("seasons", Season.objects.navigation())
+                        Prefetch("seasons", Season.objects.navigation().public())
                     ),
                     slug=competition_slug,
                 )
@@ -458,17 +463,18 @@ def competition_by_slug(f, *a, **kw):
                     teams__division__season=season
                 ).distinct()
 
-                # We should deprecate this if it is unused in templates.
-                kwargs["other_seasons"] = competition.seasons.navigation().exclude(
-                    slug=season_slug
-                )
-
                 # So we can build a navigation hierarchy, select extra column
                 # which tells us if the season in a list of seasons is the
-                # current scope.
-                kwargs["seasons"] = competition.seasons.navigation().extra(
-                    select={"current": "id = %s"},
-                    select_params=(season.pk,),
+                # current scope. It holds the public ones for everybody (see
+                # SeasonQuerySet.navigation), so a previewed disabled season
+                # is not in it.
+                kwargs["seasons"] = (
+                    competition.seasons.navigation()
+                    .public()
+                    .extra(
+                        select={"current": "id = %s"},
+                        select_params=(season.pk,),
+                    )
                 )
 
                 # List of venues setup for this season.

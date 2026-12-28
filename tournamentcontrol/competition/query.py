@@ -140,6 +140,11 @@ class SeasonQuerySet(PreviewQuerySet):
         every competition, so nothing else is read, including any field added
         to the model later. A template that asks for anything else costs a
         query for each season.
+
+        This chooses columns and leaves no season out: ask for ``public()``
+        as well. A list to navigate by holds what the public may see, and is
+        the same for everybody, editors included, because a site may cache
+        the whole page.
         """
         return self.only(
             "competition",

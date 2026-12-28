@@ -35,6 +35,18 @@ The match page's live block and `compops:match-live` stay for public matches onl
 `can_preview(user, obj_or_model)` in `tournamentcontrol.competition.query` holds the rule.
 `Season.objects.visible_to(user)` and `Division.objects.visible_to(user)` return what the public may see, and what the user may preview as well.
 
+## Navigation lists
+
+The lists of seasons and divisions that a page offers to navigate by hold what the public may see, and are the same for everybody, editors included.
+A site may cache whole pages, so a list built for an editor could reach the public.
+
+- `competition.seasons.all` on the index and competition pages, and on each of `application.competitions`, holds the enabled seasons
+- `seasons`, on a season's pages and below, holds the enabled seasons of the competition, and marks the one being viewed as `current`
+- `divisions`, on a division's pages and below, holds the season's divisions that are not in draft, and marks the one being viewed as `current`
+
+A previewed season or division is not in these lists, so nothing in them is then `current`.
+On a season's pages and below, `competition.seasons.all` is not filtered: use `seasons` or `competition.seasons.public` there.
+
 ## Caching
 
 A response that shows a previewer something hidden is sent with `Cache-Control: private` and `Vary: Cookie`, so that no shared cache, nor Django's cache middleware, nor `cache_page` keeps it for the public.
