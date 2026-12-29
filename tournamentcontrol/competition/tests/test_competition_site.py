@@ -2203,6 +2203,39 @@ class ThumbnailViewTests(TestCase):
         self.assertResponseHeaders({"Content-Type": "image/jpeg"})
         self.assertImageSize((24, 24))
 
+    def test_season_without_a_thumbnail(self):
+        season = factories.SeasonFactory.create()
+        self.get(
+            "competition:season-thumbnail",
+            competition=season.competition.slug,
+            season=season.slug,
+        )
+        self.assert_http_404_not_found()
+
+    def test_match_without_a_thumbnail_has_its_season_thumbnail(self):
+        match = factories.MatchFactory.create(stage=self.match.stage)
+        self.get_check_200(
+            "competition:match-thumbnail",
+            competition=self.competition.slug,
+            season=self.season.slug,
+            division=self.division.slug,
+            match=match.pk,
+        )
+        self.assertResponseHeaders({"Content-Type": "image/png"})
+        self.assertEqual(self.last_response.content, self.season_image)
+
+    def test_match_and_season_without_a_thumbnail(self):
+        match = factories.MatchFactory.create()
+        division = match.stage.division
+        self.get(
+            "competition:match-thumbnail",
+            competition=division.season.competition.slug,
+            season=division.season.slug,
+            division=division.slug,
+            match=match.pk,
+        )
+        self.assert_http_404_not_found()
+
 
 @override_settings(ROOT_URLCONF="tournamentcontrol.competition.tests.urls")
 @freeze_time("2026-10-08 03:00:00")

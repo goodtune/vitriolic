@@ -303,3 +303,20 @@ class LiveStreamAPITests(TestCase):
         data = self.last_response.json()
         self.assertEqual(data["uuid"], str(self.stream_match_1.uuid))
         self.assertEqual(data["external_identifier"], "youtube_id_1")
+
+    def test_responses_have_no_thumbnail_address(self):
+        """The list and the detail name no key for a thumbnail."""
+        self.login(self.user)
+
+        self.get("v1:competition:livestream-list")
+        self.assert_http_200_ok()
+        listed = self.last_response.json()["2023-06-15"][0]
+
+        self.get("v1:competition:livestream-detail", uuid=self.stream_match_1.uuid)
+        self.assert_http_200_ok()
+        detail = self.last_response.json()
+
+        for name, data in (("list", listed), ("detail", detail)):
+            with self.subTest(name):
+                self.assertEqual([key for key in data if "thumbnail" in key], [])
+                self.assertEqual(data["live_stream"], True)

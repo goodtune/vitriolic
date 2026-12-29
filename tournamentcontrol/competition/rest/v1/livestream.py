@@ -103,7 +103,6 @@ class LiveStreamMatchSerializer(serializers.ModelSerializer):
             "external_identifier",
             "live_stream",
             "live_stream_bind",
-            "live_stream_thumbnail",
         )
 
     def get_round(self, obj):

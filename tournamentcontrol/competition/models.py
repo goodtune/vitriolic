@@ -705,7 +705,6 @@ class Season(AdminUrlMixin, OrderedSitemapNode):
     live_stream_refresh_token = models.CharField(max_length=200, null=True)
     live_stream_token_uri = models.URLField(null=True)
     live_stream_scopes = PG.ArrayField(models.CharField(max_length=200), null=True)
-    live_stream_thumbnail = models.URLField(blank=True, null=True)
     live_stream_thumbnail_image = models.BinaryField(
         blank=True,
         null=True,
@@ -3085,7 +3084,6 @@ class Match(
         max_length=20, blank=True, null=True, db_index=True
     )
     live_stream_status_at = DateTimeField(blank=True, null=True)
-    live_stream_thumbnail = models.URLField(blank=True, null=True)
     # The score while the match is being played, kept by the scoreboard. It
     # is not the result: ``home_team_score`` and ``away_team_score`` are, and
     # only they move a ladder.
