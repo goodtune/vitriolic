@@ -205,9 +205,8 @@ The decorator `competition_by_slug` (and `competition_by_slug_m`) in `tournament
 If a subclass of `CompetitionSite` has URLs like these, its view must find the match or parse the time itself.
 Give the match URL argument a name other than `match`, or do not decorate that view with `competition_by_slug_m`, because the decorator removes `match` from the arguments.
 
-Issue #310 lists the stream control page as one of the pages that raise an error when the YouTube authorisation of a season has expired.
-That part of
-#310 goes away with the page.
+The stream control page was one of the pages that raised an error when the YouTube authorisation of a season had expired.
+[Tournament Ops](compops.md#when-youtube-must-be-authorised-again) now does its work, and says who can fix the authorisation.
 
 ### Where staff do the work now
 
@@ -326,3 +325,24 @@ The public MCP tools no longer tell of them either; before, a superuser saw draf
 Superusers, and staff who may change seasons or divisions, see what they may preview, as on the public site.
 A reader of the API that relied on seeing them, such as an app that shows draws before they are published, gets less data and no error.
 See [What the public site shows](visibility.md).
+
+## The REST API answers 409 when YouTube must be authorised
+
+`POST /api/v1/livestreams/<uuid>/transition/` answered 500 when the YouTube authorisation of the season had expired.
+It now answers 409, with a message to show and a code to test:
+
+```json
+{
+  "success": false,
+  "error": "The YouTube authorisation for this season has expired or been revoked. An administrator must authorise it again from the YouTube button on the admin's seasons list.",
+  "code": "youtube_authorisation_expired"
+}
+```
+
+| `code` | What it means |
+| --- | --- |
+| `youtube_authorisation_expired` | The authorisation of the season has expired, or somebody revoked it. |
+| `youtube_not_authorised` | Nobody has authorised the season. |
+
+`success` and `error` mean what they did before, and every other answer is the same.
+A client that tries again after a 500 must not try again after this 409: an administrator must act first.
