@@ -16,7 +16,8 @@ from PIL import Image
 from test_plus import TestCase
 
 from tournamentcontrol.competition.models import Competition, Division, Season
-from tournamentcontrol.competition.query import can_preview
+from tournamentcontrol.competition.query import can_preview, season_visible_q
+from tournamentcontrol.competition.sites import competition as competition_site
 from tournamentcontrol.competition.tests import factories
 
 TZ = ZoneInfo("Australia/Brisbane")
@@ -297,6 +298,136 @@ class PublicPageTests(VisibilityFixture):
         self.assertPreview(self.last_response)
         self.get("competition:season-thumbnail", **SEASON)
         self.assert_http_404_not_found()
+
+
+@override_settings(ROOT_URLCONF="tournamentcontrol.competition.tests.urls")
+class NavigationListTests(VisibilityFixture):
+    """
+    A list of seasons or divisions to navigate by holds what the public may
+    see, whoever asks: a site may cache the whole page.
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        # The menu order is not the order they were created in.
+        cls.later, cls.disabled, cls.earlier = (
+            factories.SeasonFactory.create(
+                competition=cls.competition, title=title, order=order, enabled=enabled
+            )
+            for title, order, enabled in (
+                ("Later Season", 30, True),
+                ("Disabled Season", 20, False),
+                ("Earlier Season", 10, True),
+            )
+        )
+        Season.objects.filter(pk=cls.season.pk).update(order=40)
+
+    def season_link(self, season):
+        url = self.reverse(
+            "competition:season", competition="pacific-cup", season=season.slug
+        )
+        return f'href="{url}"'
+
+    def current(self, name):
+        """Each item of a list in the context, and whether it is the current one."""
+        return [(item.pk, item.current) for item in self.get_context(name)]
+
+    def test_pages_list_enabled_seasons_only(self):
+        pages = {
+            "index": ("competition:index", {}),
+            "competition": ("competition:competition", {"competition": "pacific-cup"}),
+        }
+        for page, (name, kwargs) in pages.items():
+            for user in ("anonymous", "superuser"):
+                with self.subTest(page=page, user=user):
+                    self.fetch(user, name, **kwargs)
+                    self.assert_http_200_ok()
+                    content = self.last_response.content.decode()
+                    listed = sorted(
+                        (content.find(self.season_link(season)), season.title)
+                        for season in (
+                            self.season,
+                            self.later,
+                            self.disabled,
+                            self.earlier,
+                        )
+                    )
+                    # find() is -1 for the one that is not there
+                    self.assertEqual(
+                        [title for at, title in listed if at >= 0],
+                        ["Earlier Season", "Later Season", self.season.title],
+                    )
+                    self.assertResponseNotContains("Disabled Season", html=False)
+
+    def test_page_query_counts(self):
+        """The filter goes into the prefetch, so it costs no query of its own."""
+        # The competition page asks for the divisions of each season it lists.
+        self.disabled.delete()
+        pages = {
+            "index": (6, "competition:index", {}),
+            "competition": (
+                11,
+                "competition:competition",
+                {"competition": "pacific-cup"},
+            ),
+        }
+        for page, (count, name, kwargs) in pages.items():
+            with self.subTest(page=page):
+                # what a process looks up once is looked up here
+                self.get(name, **kwargs)
+                with self.assertNumQueries(count):
+                    self.get(name, **kwargs)
+
+    def test_site_competitions_hold_what_the_public_may_see(self):
+        with self.assertNumQueries(2):
+            listed = [
+                (season.pk, season.enabled)
+                for competition in competition_site.competitions
+                for season in competition.seasons.all()
+            ]
+        public = Season.objects.filter(season_visible_q(AnonymousUser()))
+        self.assertEqual(listed, [(season.pk, True) for season in public])
+
+    def test_seasons_on_a_season_page(self):
+        for user in ("anonymous", "superuser"):
+            with self.subTest(user=user):
+                self.fetch(user, "competition:season", **SEASON)
+                self.assertEqual(
+                    self.current("seasons"),
+                    [
+                        (self.earlier.pk, False),
+                        (self.later.pk, False),
+                        (self.season.pk, True),
+                    ],
+                )
+
+    def test_seasons_on_the_preview_of_a_disabled_season(self):
+        self.hide("season")
+        self.fetch("superuser", "competition:season", **SEASON)
+        self.assertPreview(self.last_response)
+        self.assertEqual(
+            self.current("seasons"),
+            [(self.earlier.pk, False), (self.later.pk, False)],
+        )
+
+    def test_divisions_on_a_division_page(self):
+        draft = factories.DivisionFactory.create(season=self.season, draft=True)
+        other = self.season.divisions.exclude(pk__in=[self.division.pk, draft.pk]).get()
+        for user in ("anonymous", "superuser"):
+            with self.subTest(user=user):
+                self.fetch(user, "competition:division", **DIVISION)
+                self.assertEqual(
+                    self.current("divisions"),
+                    [(self.division.pk, True), (other.pk, False)],
+                )
+
+    def test_divisions_on_the_preview_of_a_draft_division(self):
+        other = self.season.divisions.exclude(pk=self.division.pk).get()
+        self.hide("division")
+        self.fetch("superuser", "competition:division", **DIVISION)
+        self.assertPreview(self.last_response)
+        self.assertEqual(self.current("divisions"), [(other.pk, False)])
 
 
 @override_settings(ROOT_URLCONF="tournamentcontrol.competition.tests.live_urls")
