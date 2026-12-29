@@ -1493,6 +1493,29 @@ class GroundLiveStreamAdminTests(MessagesTestMixin, TestCase):
         "tournamentcontrol.competition.models.Season.youtube",
         new_callable=mock.PropertyMock,
     )
+    def test_ground_taken_off_stream_with_expired_authorisation_is_graceful(
+        self, mock_youtube_prop
+    ):
+        delete = mock_youtube_prop.return_value.liveStreams.return_value.delete
+        delete.return_value.execute.side_effect = RefreshError(
+            "invalid_grant: Token has been expired or revoked."
+        )
+        ground = self.streamed_ground(**self.AUTHORISED)
+        self.edit(ground, live_stream="0")
+        self.assert_http_302_found()
+        self.assertMessages(
+            self.last_response,
+            [Message(messages.ERROR, str(YOUTUBE_AUTH_EXPIRED_MESSAGE))],
+        )
+        ground.refresh_from_db()
+        self.assertEqual(
+            (ground.live_stream, ground.external_identifier), (True, "stream123")
+        )
+
+    @mock.patch(
+        "tournamentcontrol.competition.models.Season.youtube",
+        new_callable=mock.PropertyMock,
+    )
     def test_edit_streamed_ground_before_authorisation_saves_with_a_warning(
         self, mock_youtube_prop
     ):

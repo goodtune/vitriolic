@@ -26,6 +26,10 @@ from tournamentcontrol.competition.tests.test_live_stream_transition import (
     YOUTUBE_SEASON,
     youtube_mock,
 )
+from tournamentcontrol.competition.youtube_auth import (
+    AUTHORISATION_EXPIRED_MESSAGE,
+    USE_STUDIO_MESSAGE,
+)
 
 TZ = ZoneInfo("Australia/Brisbane")
 
@@ -361,7 +365,7 @@ class StreamFormTests(FormsFixture):
         with self.assertLogs("tournamentcontrol.competition.compops.streams"):
             self.send("slot-stream", slot_key="1040", status="live")
         self.assertDayPage()
-        message = f"{streams.describe(self.current)}: expired"
+        message = f"{streams.describe(self.current)}: {AUTHORISATION_EXPIRED_MESSAGE}"
         self.assertResponseContains(f'<p class="warn">{escape(message)}</p>')
         self.current.refresh_from_db()
         self.assertEqual(self.current.live_stream_status, "testing")
@@ -380,7 +384,7 @@ class StreamFormTests(FormsFixture):
         with self.assertLogs("tournamentcontrol.competition.compops.streams"):
             self.send("event-stream", event_pk=self.event.pk, status="testing")
         self.assertDayPage()
-        message = f"{streams.describe(self.event)}: expired"
+        message = f"{streams.describe(self.event)}: {AUTHORISATION_EXPIRED_MESSAGE}"
         self.assertResponseContains(f'<p class="warn">{escape(message)}</p>')
 
 
@@ -476,7 +480,7 @@ class BoothFormTests(FormsFixture):
         with self.assertLogs("tournamentcontrol.competition.compops.streams"):
             self.send("booth-onair", status="complete")
         self.assertBoothPage()
-        message = f"{streams.describe(self.current)}: expired"
+        message = f"{streams.describe(self.current)}: {AUTHORISATION_EXPIRED_MESSAGE} {USE_STUDIO_MESSAGE}"
         self.assertInHTML(f'<span class="warn">{escape(message)}</span>', self.onair())
         self.current.refresh_from_db()
         self.assertEqual(self.current.live_stream_status, "live")

@@ -14,6 +14,7 @@ from django.contrib.auth.models import Group
 from django.urls import reverse
 from django.utils import timezone
 from faker import Faker
+from google.auth.exceptions import RefreshError
 from googleapiclient.errors import HttpError
 from guardian.shortcuts import assign_perm
 from playwright.sync_api import expect
@@ -37,6 +38,10 @@ from tournamentcontrol.competition.tests.factories import (
 from tournamentcontrol.competition.tests.test_live_stream_transition import (
     YOUTUBE_SEASON,
     youtube_mock,
+)
+from tournamentcontrol.competition.youtube_auth import (
+    AUTHORISATION_EXPIRED_MESSAGE,
+    USE_STUDIO_MESSAGE,
 )
 
 SQUAD = 16
@@ -367,6 +372,37 @@ def test_ending_the_broadcast_from_ops_darkens_the_booth_lamp(
             path=str(screenshot_dir / "compops_streams_ended.png"), full_page=True
         )
         expect(second_page.locator("#lamp")).to_have_text("OFF AIR")
+
+
+def test_expired_youtube_authorisation_says_who_can_fix_it(
+    compops_page, second_page, asgi_live_server, tournament, screenshot_dir
+):
+    """
+    The broadcast cannot be ended from the day page or the booth, and both say
+    that an administrator must act and how to end it meanwhile.
+    """
+    message = f"{AUTHORISATION_EXPIRED_MESSAGE} {USE_STUDIO_MESSAGE}"
+    with mock.patch(
+        "tournamentcontrol.competition.models.build",
+        side_effect=RefreshError("invalid_grant: Token has been expired or revoked."),
+    ):
+        compops_page.goto(asgi_live_server.url + tournament["day_path"])
+        stream = compops_page.locator(f"#stream-{tournament['ground'].pk}")
+        stream.locator("button", has_text="End").click()
+        expect(stream.locator(".warn")).to_contain_text(message)
+        compops_page.screenshot(
+            path=str(screenshot_dir / "compops_youtube_expired_day.png"),
+            full_page=True,
+        )
+        second_page.set_viewport_size({"width": 1024, "height": 768})
+        second_page.goto(asgi_live_server.url + tournament["booth_path"])
+        hold(second_page, second_page.locator("button[data-hold]"))
+        expect(second_page.locator(".warn")).to_contain_text(message)
+        expect(second_page.locator("#lamp")).to_have_text("ON AIR")
+        second_page.screenshot(
+            path=str(screenshot_dir / "compops_youtube_expired_booth.png"),
+            full_page=True,
+        )
 
 
 def test_comms_team_watches_the_booth_without_its_controls(

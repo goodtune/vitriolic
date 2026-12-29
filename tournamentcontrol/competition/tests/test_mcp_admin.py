@@ -2732,6 +2732,46 @@ class LiveStreamTests(AdminFixtureMixin, TestCase):
         # are upcoming and streamed on field 1.
         self.assertEqual(res["grounds"][0]["upcoming_streamed_matches"], 2)
 
+    def test_expired_authorisation_is_the_error_of_every_tool_that_calls_youtube(
+        self, mock_youtube_prop, mock_sync
+    ):
+        # Nothing upcoming keeps the ground's stream, so it may be removed.
+        Match.objects.update(live_stream=False)
+        # Raised by the request itself, as in production, not by the property.
+        youtube = mock_youtube_prop.return_value
+        for resource in (youtube.liveStreams, youtube.liveBroadcasts):
+            for method in ("insert", "update", "delete"):
+                request = getattr(resource.return_value, method).return_value
+                request.execute.side_effect = RefreshError("expired")
+        admin = self.admin()
+        when = datetime.datetime(2026, 7, 19, 17, 0, tzinfo=TZ)
+        season = self.season.pk
+        calls = {
+            "create_season_stream_key": ((season,), {"title": "Drone"}),
+            "delete_season_stream_key": ((season, self.key.pk), {}),
+            "enable_ground_live_stream": ((self.field2.pk,), {}),
+            "disable_ground_live_stream": ((self.field1.pk,), {}),
+            "update_ground": ((self.field1.pk,), {"title": "Main field"}),
+            "create_season_stream_event": (
+                (season,),
+                {
+                    "title": "Closing ceremony",
+                    "start": when,
+                    "stop": when + datetime.timedelta(hours=1),
+                },
+            ),
+            "delete_season_stream_event": ((season, self.event.pk), {}),
+            "resync_season_stream_event": ((season, self.event.pk), {}),
+        }
+        for name, (args, kwargs) in calls.items():
+            with self.subTest(name):
+                self.assertToolError(
+                    str(mcp_admin.YOUTUBE_AUTH_EXPIRED_MESSAGE),
+                    getattr(admin, name),
+                    *args,
+                    **kwargs,
+                )
+
     def test_season_stream_keys(self, mock_youtube_prop, mock_sync):
         youtube = self.youtube(mock_youtube_prop)
         admin = self.admin()

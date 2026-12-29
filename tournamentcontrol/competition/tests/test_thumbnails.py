@@ -363,7 +363,12 @@ class FitYouTubeThumbnailTests(TestCase):
 class SetYouTubeThumbnailTaskTests(TestCase):
     def setUp(self):
         super().setUp()
-        self.match = MatchFactory.create(external_identifier="yt-1")
+        self.match = MatchFactory.create(
+            external_identifier="yt-1",
+            stage__division__season__live_stream_client_id="client-id",
+            stage__division__season__live_stream_client_secret="client-secret",
+            stage__division__season__live_stream_refresh_token="refresh-token",
+        )
         self.season = self.match.stage.division.season
 
     def media_body(self, youtube):

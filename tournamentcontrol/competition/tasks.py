@@ -16,6 +16,7 @@ from google.auth.exceptions import RefreshError
 from googleapiclient.errors import HttpError
 
 from touchtechnology.common.prince import PrinceError
+from tournamentcontrol.competition import youtube_auth
 from tournamentcontrol.competition.compops.status import refresh_season_status
 from tournamentcontrol.competition.models import (
     LiveStreamEvent,
@@ -351,6 +352,13 @@ def sync_live_stream(match_pk, base_url=None):
         except (HttpError, RefreshError) as exc:
             error = exc
     if error is not None:
+        if isinstance(error, RefreshError):
+            youtube_auth.warn_refresh_error(
+                logger,
+                f"sync_live_stream of match {match_pk}",
+                match.stage.division.season,
+                error,
+            )
         raise error
     if action in ("created", "updated"):
         # Queued once the broadcast is committed, so a broker failure cannot
@@ -550,8 +558,13 @@ def sync_live_stream_event(event_pk):
 
         try:
             action = _apply_event_sync(event, season)
-        except (HttpError, RefreshError) as exc:
+        except HttpError as exc:
             logger.error("YouTube API error syncing event %s: %s", event_pk, exc)
+            error = exc
+        except RefreshError as exc:
+            youtube_auth.warn_refresh_error(
+                logger, f"sync_live_stream_event of event {event_pk}", season, exc
+            )
             error = exc
     if error is not None:
         raise error
@@ -571,6 +584,12 @@ def set_live_stream_event_thumbnail(event_pk):
     MediaMemoryUpload class, with season fallback handled by the model.
     """
     obj = LiveStreamEvent.objects.get(pk=event_pk)
+    action = f"set_live_stream_event_thumbnail of event {event_pk}"
+
+    if not obj.season.youtube_ready:
+        # Said aloud, or sending every thumbnail again would seem to work.
+        youtube_auth.warn_unauthorised(logger, action, obj.season)
+        return
 
     media_body = obj.get_thumbnail_media_upload()
 
@@ -587,10 +606,11 @@ def set_live_stream_event_thumbnail(event_pk):
         )
         return
 
-    obj.season.youtube.thumbnails().set(
-        videoId=obj.external_identifier,
-        media_body=media_body,
-    ).execute()
+    with youtube_auth.refresh_error_logged(logger, action, obj.season):
+        obj.season.youtube.thumbnails().set(
+            videoId=obj.external_identifier,
+            media_body=media_body,
+        ).execute()
 
 
 @shared_task
@@ -612,7 +632,10 @@ def delete_youtube_broadcast(season_pk, external_identifier):
         return
 
     try:
-        season.youtube.liveBroadcasts().delete(id=external_identifier).execute()
+        with youtube_auth.refresh_error_logged(
+            logger, f"delete_youtube_broadcast of {external_identifier!r}", season
+        ):
+            season.youtube.liveBroadcasts().delete(id=external_identifier).execute()
         logger.info("YouTube video %r deleted", external_identifier)
     except HttpError as exc:
         # The admin delete view destroys the broadcast before removing the
@@ -645,7 +668,10 @@ def delete_youtube_stream(season_pk, external_identifier):
         return
 
     try:
-        season.youtube.liveStreams().delete(id=external_identifier).execute()
+        with youtube_auth.refresh_error_logged(
+            logger, f"delete_youtube_stream of {external_identifier!r}", season
+        ):
+            season.youtube.liveStreams().delete(id=external_identifier).execute()
         logger.info("YouTube stream %r deleted", external_identifier)
     except HttpError as exc:
         # The admin delete view destroys the stream before removing the
@@ -837,12 +863,18 @@ def set_youtube_thumbnail(match_pk):
     MediaMemoryUpload class, with fallback logic handled by the model.
     """
     obj = Match.objects.get(pk=match_pk)
+    season = obj.stage.division.season
+    action = f"set_youtube_thumbnail of match {match_pk}"
+
+    if not season.youtube_ready:
+        # Said aloud, or sending every thumbnail again would seem to work.
+        youtube_auth.warn_unauthorised(logger, action, season)
+        return
 
     # Get thumbnail media upload (with built-in fallback logic)
     media_body = obj.get_thumbnail_media_upload()
 
     if media_body is None:
-        season = obj.stage.division.season
         if not (obj.live_stream_thumbnail_image or season.live_stream_thumbnail_image):
             raise ValueError(f"No thumbnail available for match {match_pk}")
         # Trying again cannot help, so the worker is not made to fail.
@@ -853,10 +885,11 @@ def set_youtube_thumbnail(match_pk):
         )
         return
 
-    obj.stage.division.season.youtube.thumbnails().set(
-        videoId=obj.external_identifier,
-        media_body=media_body,
-    ).execute()
+    with youtube_auth.refresh_error_logged(logger, action, season):
+        season.youtube.thumbnails().set(
+            videoId=obj.external_identifier,
+            media_body=media_body,
+        ).execute()
 
 
 @shared_task
@@ -904,7 +937,10 @@ def synchronise_upstream(backends=None, exclude_backends=None):
 @shared_task
 def refresh_live_stream_status(season_pk):
     season = Season.objects.get(pk=season_pk)
-    return refresh_season_status(season)
+    with youtube_auth.refresh_error_logged(
+        logger, "refresh_live_stream_status", season
+    ):
+        return refresh_season_status(season)
 
 
 @shared_task
@@ -943,8 +979,17 @@ def refresh_all_live_stream_status():
     for season in seasons:
         try:
             changed += refresh_season_status(season, now)
-        except Exception:
-            logger.exception(
-                "live stream status refresh failed for season %s", season.pk
-            )
+        except Exception as exc:
+            if youtube_auth.must_be_authorised(exc):
+                # Expected until somebody acts, and repeated on each run, so
+                # it has no traceback.
+                logger.error(
+                    "live stream status refresh failed for %s: %s",
+                    youtube_auth.describe_season(season),
+                    youtube_auth.authorisation_message(season),
+                )
+            else:
+                logger.exception(
+                    "live stream status refresh failed for season %s", season.pk
+                )
     return changed

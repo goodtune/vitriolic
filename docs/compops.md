@@ -566,6 +566,8 @@ The task checks each season with `live_stream=True` that has matches dated from 
 For each such season, it checks the match broadcasts and season events dated today in the season's time zone.
 
 The task isolates each season, so one season's expired credentials do not stop the others.
+For a season whose authorisation has expired, it logs one error line on each run.
+It skips a season that nobody has authorised.
 
 The task runs in a Celery worker, which is a different process from the web server.
 The memory backend (`MemoryBackend`) cannot send events from one process to another, so the pages do not see the changes that the task finds.
@@ -596,6 +598,32 @@ def refresh_every_tenants_live_stream_status():
 ```
 
 Put this task in `CELERY_BEAT_SCHEDULE` in place of `refresh_all_live_stream_status`.
+
+### When YouTube must be authorised again
+
+The YouTube authorisation of a season can expire, or somebody can revoke it.
+Then nobody can start, test or end a broadcast from the site, and the page shows one of these messages after the name of the match or event:
+
+| Message | What it means | Who can act |
+| --- | --- | --- |
+| "The YouTube authorisation for this season has expired or been revoked." | The authorisation worked before and no longer does. | An administrator, with the YouTube button on the admin's seasons list. |
+| "YouTube access has not been authorised for this season." | Nobody has authorised the season. | The same. |
+| "YouTube could not be reached. Try again." | A temporary fault. The authorisation may be good. | The person who saw the message, by trying again. |
+
+A broadcast that is on air stays on air until somebody ends it.
+Someone with access to the channel can end it in YouTube Studio before the season is authorised again, and the message says so when the action was to end a broadcast.
+The site learns of a change made in YouTube Studio only when the status refresh above is scheduled, and only once the season is authorised again.
+
+Each refused action writes one warning to the log.
+It names the season and, on a multi-tenant site, the schema:
+
+```text
+compops stream transition of Field 1 · Australia v New Zealand failed for Harbour League 2026 (season 12, schema harbour): The YouTube authorisation for this season has expired or been revoked. An administrator must authorise it again from the YouTube button on the admin's seasons list.
+```
+
+The Celery tasks that call YouTube write the same warning, then fail with `RefreshError`.
+They do not try again, because that cannot help.
+The tasks that send a thumbnail write the warning and stop, without an error, when nobody has authorised the season.
 
 ## Tests
 

@@ -10,6 +10,7 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
 from django.utils import timezone
 
+from tournamentcontrol.competition import youtube_auth
 from tournamentcontrol.competition.compops import streams
 from tournamentcontrol.competition.models import LiveStreamEvent, Match
 
@@ -83,6 +84,14 @@ def _store_if_current(obj, status, now):
 
 
 def refresh_season_status(season, now=None, youtube=None):
+    if youtube is None and not season.youtube_ready:
+        # Debug, because the refresh can be scheduled every minute.
+        logger.debug(
+            "live stream status refresh skipped for %s: YouTube access has not "
+            "been authorised",
+            youtube_auth.describe_season(season),
+        )
+        return 0
     now = now or timezone.now()
     objects = broadcasts_today(season, now)
     if not objects:
