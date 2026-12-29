@@ -9,10 +9,11 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import escape
 from freezegun import freeze_time
-from google.auth.exceptions import RefreshError
+from google.auth.exceptions import RefreshError, TransportError
 from googleapiclient.errors import HttpError
 from test_plus import TestCase
 
+from tournamentcontrol.competition import youtube_auth
 from tournamentcontrol.competition.compops import events, streams
 from tournamentcontrol.competition.models import LiveStreamEvent, Match
 from tournamentcontrol.competition.tests import factories
@@ -331,21 +332,86 @@ class MatchTransitionTests(StreamsFixture):
         elsewhere.refresh_from_db()
         self.assertEqual(elsewhere.live_stream_status, "ready")
 
-    @mock.patch("tournamentcontrol.competition.models.build")
-    def test_expired_credentials_report_an_error_and_publish_nothing(self, build):
-        build.side_effect = RefreshError("expired")
-        with self.login(self.streamer), self.captureOnCommitCallbacks(execute=True):
-            with self.assertLogs("tournamentcontrol.competition.compops.streams"):
-                body = self.send(
-                    "match-stream",
-                    datastar=True,
-                    match_pk=self.current.pk,
-                    status="live",
-                )
+    def refused(self, name, exc, status="live", **kwargs):
+        """
+        Send a transition that YouTube fails with ``exc``: the page is sent
+        with status 200, nothing is published. Returns the page's body and
+        the log records.
+        """
+        with (
+            mock.patch("tournamentcontrol.competition.models.build", side_effect=exc),
+            self.login(self.streamer),
+            self.captureOnCommitCallbacks(execute=True),
+            self.assertLogs("tournamentcontrol.competition", "WARNING") as logs,
+        ):
+            body = self.send(name, datastar=True, status=status, **kwargs)
         self.assert_http_200_ok()
-        message = f"{streams.describe(self.current)}: expired"
-        self.assertIn(f'<p class="warn">{escape(message)}</p>', body)
         self.assertEqual(events.recent(self.season.pk), [])
+        return body, logs.records
+
+    def assertWarn(self, obj, message, body):
+        text = escape(f"{streams.describe(obj)}: {message}")
+        self.assertIn(f'<p class="warn">{text}</p>', body)
+
+    def test_expired_authorisation_says_who_can_fix_it(self):
+        message = str(youtube_auth.AUTHORISATION_EXPIRED_MESSAGE)
+        cases = {
+            "match-stream": (self.current, {"match_pk": self.current.pk}),
+            "event-stream": (self.event, {"event_pk": self.event.pk}),
+        }
+        for name, (obj, kwargs) in cases.items():
+            with self.subTest(name):
+                body, (record,) = self.refused(name, RefreshError("expired"), **kwargs)
+                self.assertWarn(obj, message, body)
+                self.assertEqual((record.levelname, record.exc_info), ("WARNING", None))
+                self.assertIn(
+                    youtube_auth.describe_season(self.season), record.getMessage()
+                )
+
+    def test_season_never_authorised_has_its_own_message(self):
+        self.season.live_stream_refresh_token = None
+        self.season.save()
+        body, __ = self.refused(
+            "match-stream", RefreshError("no token"), match_pk=self.current.pk
+        )
+        self.assertWarn(self.current, str(youtube_auth.NOT_AUTHORISED_MESSAGE), body)
+
+    def test_only_ending_a_broadcast_points_to_youtube_studio(self):
+        message = str(youtube_auth.AUTHORISATION_EXPIRED_MESSAGE)
+        studio = (
+            "To end the broadcast now, someone with access to the YouTube channel "
+            "can use YouTube Studio."
+        )
+        cases = {
+            "testing": message,
+            "live": message,
+            "complete": f"{message} {studio}",
+        }
+        for status, expected in cases.items():
+            with self.subTest(status):
+                body, __ = self.refused(
+                    "match-stream",
+                    RefreshError("expired"),
+                    status=status,
+                    match_pk=self.current.pk,
+                )
+                self.assertWarn(self.current, expected, body)
+
+    def test_temporary_fault_says_to_try_again(self):
+        cases = {
+            "transport": TransportError("unreachable"),
+            "retryable": RefreshError("internal_failure", retryable=True),
+        }
+        for name, exc in cases.items():
+            with self.subTest(name):
+                body, (record,) = self.refused(
+                    "match-stream", exc, status="complete", match_pk=self.current.pk
+                )
+                self.assertWarn(
+                    self.current, "YouTube could not be reached. Try again.", body
+                )
+                self.assertEqual(record.levelname, "ERROR")
+                self.assertIs(record.exc_info[1], exc)
 
     @mock.patch("tournamentcontrol.competition.models.build")
     def test_youtube_api_error_reports_the_reason_and_publishes_nothing(self, build):

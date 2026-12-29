@@ -9,6 +9,7 @@ from django.db import transaction
 from google.auth.exceptions import RefreshError, TransportError
 from googleapiclient.errors import HttpError
 
+from tournamentcontrol.competition import youtube_auth
 from tournamentcontrol.competition.compops import events
 from tournamentcontrol.competition.exceptions import LiveStreamError
 from tournamentcontrol.competition.models import Ground, LiveStreamEvent, Match
@@ -132,7 +133,16 @@ def transition(obj, status, actor):
         logger.warning("compops stream transition failed for %s: %s", obj, exc.reason)
         return f"{describe(obj)}: {exc.reason}"
     except (RefreshError, TransportError) as exc:
-        logger.exception("compops stream transition failed for %s", obj)
-        return f"{describe(obj)}: {exc}"
+        if not youtube_auth.must_be_authorised(exc):
+            logger.exception("compops stream transition failed for %s", obj)
+            return f"{describe(obj)}: {youtube_auth.TRY_AGAIN_MESSAGE}"
+        season = season_of(obj)
+        youtube_auth.warn_unauthorised(
+            logger, f"compops stream transition of {describe(obj)}", season
+        )
+        message = f"{describe(obj)}: {youtube_auth.authorisation_message(season)}"
+        if status == "complete":
+            message = f"{message} {youtube_auth.USE_STUDIO_MESSAGE}"
+        return message
     publish_change(obj, status, actor)
     return None

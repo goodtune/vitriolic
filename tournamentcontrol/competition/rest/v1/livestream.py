@@ -4,6 +4,7 @@ Live streaming REST API for Tournament Control.
 This module provides REST API endpoints for managing live streams of matches.
 """
 
+import logging
 import warnings
 
 import django_filters
@@ -13,13 +14,15 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from tournamentcontrol.competition import models
+from tournamentcontrol.competition import models, youtube_auth
 from tournamentcontrol.competition.exceptions import (
     LiveStreamError,
     LiveStreamTransitionWarning,
 )
 from tournamentcontrol.competition.rest.v1.club import ClubSerializer
 from tournamentcontrol.competition.rest.v1.season import PlaceSerializer
+
+logger = logging.getLogger(__name__)
 
 
 class CompetitionSerializer(serializers.ModelSerializer):
@@ -284,6 +287,19 @@ class LiveStreamViewSet(viewsets.ReadOnlyModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             except Exception as exc:
+                if youtube_auth.must_be_authorised(exc):
+                    season = match.stage.division.season
+                    youtube_auth.warn_unauthorised(
+                        logger, f"live stream transition of match {match.pk}", season
+                    )
+                    return Response(
+                        {
+                            "success": False,
+                            "error": str(youtube_auth.authorisation_message(season)),
+                            "code": youtube_auth.authorisation_code(season),
+                        },
+                        status=status.HTTP_409_CONFLICT,
+                    )
                 return Response(
                     {"success": False, "error": f"Unexpected error: {exc}"},
                     status=status.HTTP_500_INTERNAL_SERVER_ERROR,
