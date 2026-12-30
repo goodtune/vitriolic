@@ -346,3 +346,16 @@ It now answers 409, with a message to show and a code to test:
 
 `success` and `error` mean what they did before, and every other answer is the same.
 A client that tries again after a 500 must not try again after this 409: an administrator must act first.
+
+## The `generate_pdf_grid` task takes a primary key
+
+`tournamentcontrol.competition.tasks.generate_pdf_grid` takes the primary key of a season, and no longer accepts a `Season` instance.
+If your code queues or calls the task, pass `season.pk`, and pass the date as an ISO string:
+
+```python
+generate_pdf_grid.delay(season.pk, date="2026-02-13", templates=templates)
+```
+
+This matters during a deploy only if you come from a release before 5.0.0b8 with `TOURNAMENTCONTROL_ASYNC_PDF_GRID` on.
+Let the queued grid jobs finish before your workers move to the new release.
+A job left over in the old form fails, and the person who asked for the PDF must ask again.
