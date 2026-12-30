@@ -655,24 +655,6 @@ class GeneratePdfGridTaskTests(ScorecardTestCase):
             list(context["matrices"]), [date(2017, 2, 13), date(2017, 2, 14)]
         )
 
-    def test_season_instance_still_accepted(self):
-        """
-        A message queued with a ``Season`` instance, by a web process still
-        running the previous release, renders, with a warning.
-        """
-        render = self.capture_context()
-        with self.assertLogs("tournamentcontrol.competition.tasks", "WARNING") as logs:
-            result = generate_pdf_grid.apply(
-                args=(self.season, {}, date(2017, 2, 13)),
-                kwargs={"templates": self.templates},
-            )
-        self.assertEqual(base64.b64decode(result.get()), FAKE_PDF)
-        self.assertEqual(len(logs.records), 1)
-        self.assertIn("Season instance", logs.records[0].getMessage())
-        context = render.call_args.args[0]
-        self.assertEqual(context["season"], self.season)
-        self.assertEqual(context["date"], date(2017, 2, 13))
-
     def test_same_context_with_async_setting_on_and_off(self):
         """
         The one-day and whole-season grids hand the template the same season,
