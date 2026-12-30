@@ -2106,7 +2106,7 @@ class CompetitionAdminComponent(AdminComponent):
                             id=obj.external_identifier
                         ).execute()
                         obj.external_identifier = None
-                        log.info("YouTube stream %(id)r deleted", stream_id)
+                        log.info("YouTube stream %r deleted", stream_id)
                         return
 
                     else:
