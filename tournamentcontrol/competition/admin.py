@@ -26,12 +26,15 @@ from django.template.loader import select_template
 from django.template.response import TemplateResponse
 from django.urls import include, path, re_path, reverse
 from django.utils import formats, timezone
+from django.utils.crypto import get_random_string, salted_hmac
 from django.utils.formats import date_format
 from django.utils.text import slugify
 from django.utils.translation import gettext_lazy as _, ngettext
 from google.auth.exceptions import RefreshError
 from googleapiclient.errors import HttpError
 from guardian.utils import get_40x_or_None
+from oauthlib.oauth2 import OAuth2Error
+from requests.exceptions import RequestException
 
 from touchtechnology.admin.base import AdminComponent
 from touchtechnology.admin.explorer import Explorer, Folder, Node, Rel
@@ -150,6 +153,7 @@ from tournamentcontrol.competition.utils import (
     team_needs_progressing,
 )
 from tournamentcontrol.competition.wizards import DrawGenerationWizard
+from tournamentcontrol.competition.youtube_auth import describe_season
 
 SCORECARD_PDF_WAIT = getattr(settings, "TOURNAMENTCONTROL_SCORECARD_PDF_WAIT", 5)
 
@@ -183,6 +187,15 @@ YOUTUBE_NOT_UPDATED_MESSAGE = _(
     "YouTube access has not been authorised for this season, so the change "
     "was saved here but not made on YouTube."
 )
+
+# Shown when Google sends the user back without an authorisation to save.
+YOUTUBE_NOT_COMPLETED_MESSAGE = _(
+    "The YouTube authorisation could not be completed, so nothing was saved. "
+    "Start again from the YouTube button on the seasons list."
+)
+
+# The request to Google that the user has yet to come back from, in the session.
+YOUTUBE_AUTHORISATION_KEY = "youtube_authorisation"
 
 log = logging.getLogger(__name__)
 
@@ -1836,9 +1849,44 @@ class CompetitionAdminComponent(AdminComponent):
         )
         return self.redirect(redirect_url)
 
+    def _youtube_season_response(self, request, season):
+        """
+        The answer ``generic_edit`` would give in place of the season's edit
+        page, or ``None`` when the user may go on: the same permission, then
+        the checks of the admin site.
+        """
+        has_permission = get_40x_or_None(
+            request,
+            get_perms_for_model(Season, change=True),
+            obj=season,
+            return_403=True,
+            accept_global_perms=True,
+        )
+        if has_permission is not None:
+            return has_permission
+        return self.site_redirect(request)
+
+    def _youtube_flow(self, request, season, state):
+        """
+        The ``Flow`` for ``season``, the same when the user leaves for Google
+        and when they come back. The code verifier that Google asks for on the
+        way back is derived from ``state``, so that it need not be kept in the
+        session, which the user can read on a site with signed cookies.
+        """
+        flow = season.flow(state=state)
+        flow.redirect_uri = request.build_absolute_uri(self.reverse("youtube-callback"))
+        flow.code_verifier = salted_hmac(
+            "tournamentcontrol.competition.youtube", state, algorithm="sha256"
+        ).hexdigest()
+        return flow
+
     @competition_by_pk_m
     @staff_login_required_m
     def oauth_authorize(self, request, competition, season, **kwargs):
+        response = self._youtube_season_response(request, season)
+        if response is not None:
+            return response
+
         if not (
             season.live_stream_client_id
             and season.live_stream_client_secret
@@ -1846,8 +1894,8 @@ class CompetitionAdminComponent(AdminComponent):
         ):
             messages.error(request, "OAuth2 application is not configured.")
             return self.redirect(season.urls["edit"])
-        flow = season.flow()
-        flow.redirect_uri = request.build_absolute_uri(self.reverse("youtube-callback"))
+        state = get_random_string(32)
+        flow = self._youtube_flow(request, season, state)
         authorization_url, state = flow.authorization_url(
             # Enable offline access so that you can refresh an access token without
             # re-prompting the user for permission.
@@ -1858,21 +1906,49 @@ class CompetitionAdminComponent(AdminComponent):
             # Prompt the user to select an account.
             prompt="consent",  # Needs to be consent to get refresh token?
         )
-        request.session["oauth_state"] = state
-        request.session["oauth_season_id"] = season.pk
+        # Primary keys repeat between tenants, so the host is noted as well.
+        request.session[YOUTUBE_AUTHORISATION_KEY] = {
+            "state": state,
+            "season": season.pk,
+            "user": str(request.user.pk),
+            "host": request.get_host(),
+        }
         return self.redirect(authorization_url)
 
     @staff_login_required_m
     def oauth_callback(self, request, **kwargs):
-        state = request.session.pop("oauth_state")
-        season_id = request.session.pop("oauth_season_id")
-        season = get_object_or_404(Season, pk=season_id)
-        flow = season.flow(state=state)
-        flow.redirect_uri = request.build_absolute_uri(self.reverse("youtube-callback"))
-        authorization_response = (
-            f"{request.build_absolute_uri(request.path)}?{request.META['QUERY_STRING']}"
+        started = request.session.pop(YOUTUBE_AUTHORISATION_KEY, None)
+        if (
+            started is None
+            or started["user"] != str(request.user.pk)
+            or started["host"] != request.get_host()
+        ):
+            # There is no telling which season the reply is for.
+            messages.error(request, YOUTUBE_NOT_COMPLETED_MESSAGE)
+            return self.redirect(self.reverse("competition:list"))
+
+        season = get_object_or_404(
+            Season.objects.select_related("competition"), pk=started["season"]
         )
-        flow.fetch_token(authorization_response=authorization_response)
+        response = self._youtube_season_response(request, season)
+        if response is not None:
+            return response
+
+        flow = self._youtube_flow(request, season, started["state"])
+        try:
+            # Raises for a refusal, and for a reply whose state is missing or
+            # different, before anything is exchanged. ``Warning`` is what
+            # oauthlib raises when the user grants only some of the scopes.
+            flow.fetch_token(authorization_response=request.build_absolute_uri())
+        except (OAuth2Error, RequestException, Warning) as exc:
+            log.warning(
+                "YouTube authorisation of %s was not completed: %r",
+                describe_season(season),
+                exc,
+            )
+            messages.error(request, YOUTUBE_NOT_COMPLETED_MESSAGE)
+            return self.redirect(f"{season.competition.urls['edit']}#seasons-tab")
+
         season.live_stream_refresh_token = flow.credentials.refresh_token
         season.live_stream_token_uri = flow.credentials.token_uri
         season.live_stream_client_id = flow.credentials.client_id
