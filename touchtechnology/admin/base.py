@@ -67,24 +67,21 @@ class AdminComponentMixin(ShellTemplatesMixin):
         yield os.path.join("touchtechnology/admin", filename)
         yield self.shell.template(filename)
 
-    @never_cache_m
-    @staff_login_required_m
-    def render(self, request, templates, context, *args, **kwargs):
+    def site_redirect(self, request, admin=None):
         """
+        Where the admin site sends a request it does not let through to this
+        component, or ``None`` when it does. ``render`` asks for every page;
+        a view that answers without rendering one asks for itself.
+
         If the site has HTTPS enabled, then we should ensure that this view
         is being served securely; otherwise we can carry on as normal.
 
         Ensure that the AdminComponent will redirect the user if it is deemed
         to be hidden for this tenant. Will have no impact on single-tenant
         installs.
-
-        The admin site passes itself to each view of a component as ``admin``,
-        and a view that does not hand it on to its context still gets the site
-        the component is registered with.
         """
-        admin = context.get("admin")
         if admin is None:
-            admin = context["admin"] = self.admin_site or default_site
+            admin = self.admin_site or default_site
 
         if hasattr(request, "tenant") and admin._hidden_component(self):
             messages.error(
@@ -99,6 +96,27 @@ class AdminComponentMixin(ShellTemplatesMixin):
             path = request.META.get("PATH_INFO")
             redirect_to = urlunparse(("https", host, path, "", "", ""))
             return HttpResponseRedirect(redirect_to)
+
+        return None
+
+    @never_cache_m
+    @staff_login_required_m
+    def render(self, request, templates, context, *args, **kwargs):
+        """
+        Draw a page of the component, unless the admin site sends the request
+        elsewhere (``site_redirect``).
+
+        The admin site passes itself to each view of a component as ``admin``,
+        and a view that does not hand it on to its context still gets the site
+        the component is registered with.
+        """
+        admin = context.get("admin")
+        if admin is None:
+            admin = context["admin"] = self.admin_site or default_site
+
+        redirect_response = self.site_redirect(request, admin)
+        if redirect_response is not None:
+            return redirect_response
 
         # Resolve the brand here so the shell is branded even when the
         # ``brand`` context processor has not been configured.

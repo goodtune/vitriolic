@@ -1493,6 +1493,23 @@ class GroundLiveStreamAdminTests(MessagesTestMixin, TestCase):
         "tournamentcontrol.competition.models.Season.youtube",
         new_callable=mock.PropertyMock,
     )
+    def test_ground_taken_off_stream_logs_the_stream(self, mock_youtube_prop):
+        ground = self.streamed_ground(**self.AUTHORISED)
+        with self.assertLogs("tournamentcontrol.competition.admin", "INFO") as logs:
+            self.edit(ground, live_stream="0")
+        self.assertEqual(
+            [record.getMessage() for record in logs.records],
+            ["YouTube stream 'stream123' deleted"],
+        )
+        ground.refresh_from_db()
+        self.assertEqual(
+            (ground.live_stream, ground.external_identifier), (False, None)
+        )
+
+    @mock.patch(
+        "tournamentcontrol.competition.models.Season.youtube",
+        new_callable=mock.PropertyMock,
+    )
     def test_ground_taken_off_stream_with_expired_authorisation_is_graceful(
         self, mock_youtube_prop
     ):
