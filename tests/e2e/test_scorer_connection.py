@@ -21,6 +21,7 @@ take seconds (``pass_time``).
 
 import asyncio
 import datetime
+import re
 import time
 from contextlib import aclosing, suppress
 from unittest import mock
@@ -29,11 +30,11 @@ import pytest
 from django.contrib.sessions.models import Session
 from django.urls import reverse
 from django.utils import timezone
+from guardian.shortcuts import assign_perm
 from playwright.sync_api import Error as PlaywrightError, expect
 
 from tests.e2e.test_compops import (  # noqa: F401
     SCORER_NAMES,
-    scorer_phone,
     tournament,
 )
 from tests.e2e.test_scoreboard_soak import JitterProxy
@@ -46,6 +47,7 @@ PAST_THE_RETRIES = 240
 NEXT_TRY = 40
 
 EVENTS_PATH = reverse("compops:scoreboard-events", kwargs=SCORER_NAMES)
+FONTS = re.compile(r"^https://fonts\.")
 REFRESH_PATH = reverse("compops:scoreboard-board", kwargs=SCORER_NAMES)
 
 
@@ -88,6 +90,23 @@ class Network(JitterProxy):
     def restore(self):
         self.down = False
         self.context.set_offline(False)
+
+    async def _finish(self):
+        self._break()
+        tasks = asyncio.all_tasks() - {asyncio.current_task()}
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    def stop(self):
+        """
+        Close every connection before the thread ends, so that the server is
+        told the browser has gone, and nothing is left for a closed loop.
+        """
+        asyncio.run_coroutine_threadsafe(self._finish(), self.loop).result(5)
+        super().stop()
+        self.thread.join(5)
+        self.loop.close()
 
 
 def is_press(request):
@@ -198,15 +217,26 @@ def reload_connected(page):
 @pytest.fixture
 def scorer_page(browser, login, network, tournament, django_user_model):  # noqa: F811
     """The scorer's page of Field 1, connected."""
-    with scorer_phone(
-        browser, login, network.url, tournament["season"], django_user_model
-    ) as page:
-        network.context = page.context
-        # A page may ask before it is left with scores unsent: leave it.
-        page.on("dialog", lambda dialog: dialog.accept())
-        reload_connected(page)
+    scorer = django_user_model.objects.create_user(
+        username="scorer", password="password"
+    )
+    assign_perm("competition.score_season", scorer, tournament["season"])
+    context = browser.new_context(viewport={"width": 390, "height": 844})
+    network.context = context
+    # The page's web fonts come from the internet, and it waits for them. The
+    # only network that these tests depend on is the one they control.
+    context.route(FONTS, lambda route: route.abort())
+    page = context.new_page()
+    # A page may ask before it is left with scores unsent: leave it.
+    page.on("dialog", lambda dialog: dialog.accept())
+    try:
+        login(page, network.url, "scorer")
+        with page.expect_response(lambda response: is_event_stream(response.request)):
+            page.goto(network.url + reverse("compops:scorer", kwargs=SCORER_NAMES))
         page.wait_for_selector("#sc-home-score")
         yield page
+    finally:
+        context.close()
 
 
 @pytest.fixture
