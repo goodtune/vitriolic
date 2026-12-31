@@ -363,6 +363,13 @@ def ground_matches(ground):
     )
 
 
+def season_matches(season):
+    """The matches of the season wherever and whenever they are played."""
+    return _with_related(
+        Match.objects.filter(stage__division__season=season, is_bye=False)
+    )
+
+
 def _split_day(matches, now):
     """
     The previous, current and next match of one ground's day, from its
