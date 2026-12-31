@@ -3,18 +3,14 @@
   "extends": [
     "config:recommended"
   ],
+  "ignorePresets": [
+    "group:recommended"
+  ],
+  "labels": [
+    "dependencies"
+  ],
   "enabledManagers": [
     "github-actions",
     "pep621"
-  ],
-  "packageRules": [
-    {
-      "matchManagers": [
-        "pep621"
-      ],
-      "matchPackageNames": [
-        "!django"
-      ]
-    }
   ]
 }
