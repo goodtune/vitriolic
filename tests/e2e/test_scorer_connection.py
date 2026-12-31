@@ -46,6 +46,7 @@ PAST_THE_RETRIES = 240
 NEXT_TRY = 40
 
 EVENTS_PATH = reverse("compops:scoreboard-events", kwargs=SCORER_NAMES)
+REFRESH_PATH = reverse("compops:scoreboard-board", kwargs=SCORER_NAMES)
 
 
 def fails_today(reason):
@@ -97,6 +98,14 @@ def is_event_stream(request):
     return EVENTS_PATH in request.url
 
 
+def answers_refresh(response):
+    """The answer to the 20-second refresh, at the end of any redirects."""
+    request = response.request
+    while request.redirected_from:
+        request = request.redirected_from
+    return REFRESH_PATH in request.url and not 300 <= response.status < 400
+
+
 def pass_time(page, seconds):
     """
     Let ``seconds`` go by on the page. A second at a time, with a moment for
@@ -141,21 +150,26 @@ def lose_next_reply(page):
     route_next_press(page, answer)
 
 
+def wait_for(page, ready):
+    """Give ``ready`` a few seconds to be true. The caller asserts what is."""
+    deadline = time.monotonic() + 5
+    while not ready() and time.monotonic() < deadline:
+        page.wait_for_timeout(100)
+
+
 def assert_counted(page, match, presses):
     """
     The home side has ``presses`` scores, in the match's score, in its event
-    log and on the phone. The server is given a few seconds to hear of them.
+    log and on the phone.
     """
-    deadline = time.monotonic() + 5
-    while True:
+
+    def score():
         match.refresh_from_db()
-        if (match.home_team_progress_score or 0) >= presses:
-            break
-        if time.monotonic() > deadline:
-            break
-        page.wait_for_timeout(100)
+        return match.home_team_progress_score or 0
+
+    wait_for(page, lambda: score() >= presses)
     log = [(event.kind, event.side, event.points) for event in match.events.all()]
-    assert (match.home_team_progress_score or 0, log) == (
+    assert (score(), log) == (
         presses,
         [("score", "home", 1)] * presses,
     )
@@ -325,7 +339,11 @@ def test_a_press_made_after_the_sign_in_expired_is_counted_once_signed_in(
 @fails_today("the refresh follows the redirect and shows the sign-in page")
 def test_the_refresh_leaves_the_scorers_page_when_the_sign_in_has_expired(phone):
     Session.objects.all().delete()
-    pass_time(phone, 25)
+    with phone.expect_response(answers_refresh) as refresh:
+        pass_time(phone, 25)
+    refresh.value.finished()
+    # A moment for the page to do what it does with the answer.
+    phone.wait_for_timeout(500)
     expect(phone.locator("#scorer")).to_be_visible()
     expect(phone.locator('input[name="password"]')).to_have_count(0)
 
@@ -394,6 +412,7 @@ def test_the_event_stream_reconnects_after_a_drop(board, network, opened):
     assert opened == []
     network.restore()
     pass_time(board, NEXT_TRY)
+    wait_for(board, lambda: opened)
     assert len(opened) == 1
 
 
@@ -404,6 +423,7 @@ def test_the_event_stream_reconnects_after_a_clean_end(end_streams, board, opene
     with board.expect_event("requestfinished", is_event_stream):
         end_streams()
     pass_time(board, NEXT_TRY)
+    wait_for(board, lambda: opened)
     assert len(opened) == 1
 
 
@@ -418,6 +438,7 @@ def test_the_event_stream_reconnects_after_a_502(board, network, opened):
         pass_time(board, 5)
     network.restore()
     pass_time(board, NEXT_TRY)
+    wait_for(board, lambda: opened)
     assert len(opened) == 1
 
 
