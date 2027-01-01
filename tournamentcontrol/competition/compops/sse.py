@@ -28,6 +28,7 @@ from tournamentcontrol.competition.compops.permissions import (
     can_commentate,
     can_score,
 )
+from tournamentcontrol.competition.compops.responses import signed_out
 from tournamentcontrol.competition.compops.scoreboard import SCOPE
 from tournamentcontrol.competition.models import Season
 
@@ -234,7 +235,7 @@ def scoreboard_events(site):
         if board == "scorer":
             user = await request.auser()
             if not user.is_authenticated:
-                return redirect_to_login(request.get_full_path())
+                return signed_out()
             if not await sync_to_async(can_score)(user, season):
                 return HttpResponseForbidden()
 

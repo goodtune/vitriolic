@@ -126,7 +126,8 @@ def read(body):
     """
     try:
         data = json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):
+        # Not JSON, or nested more deeply than it can be read.
         data = None
     if not isinstance(data, dict):
         raise ValidationError(_("This is not a batch of presses."))
@@ -177,8 +178,34 @@ def current_score(match):
     }
 
 
-def _made_at(press, match, ground, now):
-    """When ``press`` was made: not before the match's day, nor after ``now``."""
+def known(match):
+    """
+    What a scorer's page is told of ``match``, so that its script can tell a
+    press of its own that the score already counts from one still to be
+    counted: the last ``event``; each side's live ``scores``, oldest first,
+    as ``[event, press or None]``; and the ids of the ``presses`` answered.
+    """
+    answered = list(
+        ScorerPress.objects.filter(match=match).values_list("pk", "kind", "event")
+    )
+    made_by = {event: str(pk) for pk, kind, event in answered if kind == Kind.SCORE}
+    scores = {side: [] for side in MatchEvent.Side.values}
+    live = match.events.live().filter(kind=MatchEvent.Kind.SCORE)
+    for pk, side in live.order_by("recorded_at", "pk").values_list("pk", "side"):
+        scores[side].append([pk, made_by.get(pk)])
+    return {
+        "event": match.events.order_by("-pk").values_list("pk", flat=True).first(),
+        "scores": scores,
+        "presses": [str(pk) for pk, _kind, _event in answered],
+    }
+
+
+def _counted_at(press, match, ground, now):
+    """
+    The time ``press`` counts from: when it was made, but not before the
+    match's day, nor after ``now``. A match may have been put off to a later
+    day since, so how late a press is is not measured from this.
+    """
     made = press.at
     if match.date is not None:
         place = ground or match.stage.division.season
@@ -291,21 +318,22 @@ def _apply(match, ground, user, press, made):
     return Outcome.RECORDED, event
 
 
-def _record_one(match, ground, user, batch, press, made, now):
+def _record_one(match, ground, user, batch, press, now):
     """Act on one press not seen before and keep its answer."""
+    counted = _counted_at(press, match, ground, now)
     row = ScorerPress(
         id=press.id,
         match=match,
         user=user,
         device=batch.device,
         kind=press.kind,
-        made_at=made,
+        made_at=min(press.at, now),
         received_at=now,
     )
     try:
         with transaction.atomic():
             try:
-                row.outcome, row.event = _apply(match, ground, user, press, made)
+                row.outcome, row.event = _apply(match, ground, user, press, counted)
             except Refused as exc:
                 row.outcome, row.refusal = Outcome.REFUSED, exc.refusal
             row.save(force_insert=True)
@@ -338,15 +366,15 @@ def record(match, ground, user, batch):
         match.refresh_from_db(fields=["clock_started_at", "date", "datetime"])
         ids = [press.id for _sent, press in batch.presses if press is not None]
         seen = ScorerPress.objects.in_bulk(ids)
-        made = {
-            press.id: _made_at(press, match, ground, now)
+        made = [
+            press.at
             for _sent, press in batch.presses
             if press is not None and press.id not in seen
-        }
+        ]
         changed = (
             not batch.confirmed
             and bool(made)
-            and now - min(made.values()) > scoreboard.LATE
+            and now - min(made) > scoreboard.LATE
             and _changed_elsewhere(match, batch)
         )
         recorded, refused, announce = {}, {}, False
@@ -359,9 +387,7 @@ def record(match, ground, user, batch):
             if row is None:
                 if changed:
                     continue
-                row = _record_one(
-                    match, ground, user, batch, press, made[press.id], now
-                )
+                row = _record_one(match, ground, user, batch, press, now)
                 seen[press.id] = row
                 announce = announce or row.outcome == Outcome.RECORDED
             if row.match_id != match.pk or row.user_id != user.pk:

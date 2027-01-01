@@ -5,10 +5,13 @@ score reaching a board as it is tapped, are in ``tests/e2e/test_compops.py``.
 """
 
 import datetime
+from importlib.metadata import version
 from pathlib import Path
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import Group
+from django.contrib.auth.views import redirect_to_login
 from django.core.exceptions import ValidationError
 from django.test import override_settings
 from django.urls import reverse
@@ -33,7 +36,7 @@ from tournamentcontrol.competition.forms import (
     StageForm,
     VenueForm,
 )
-from tournamentcontrol.competition.models import Match
+from tournamentcontrol.competition.models import Match, MatchEvent
 from tournamentcontrol.competition.tests import factories
 from tournamentcontrol.competition.tests.test_compops_results import DATASTAR
 
@@ -696,6 +699,29 @@ class ScorerTests(ScoreboardFixture):
                 self.get("compops:scorer", **self.kw)
                 self.assert_http_200_ok()
 
+    def test_script_is_given_what_it_sends_presses_with(self):
+        event = self.first.record_event(MatchEvent.Kind.SCORE, "home")
+        names = {"competition": "pacific-cup", "season": "pc26"}
+        url = self.reverse("compops:scorer-presses", match_pk=self.first.pk, **names)
+        page = self.reverse("compops:scorer", **self.kw)
+        sign_in = redirect_to_login(page).url
+        release = quote(version("vitriolic"))
+        with self.login(self.scorer), self.settings(COMPOPS_SCORER_PAPER_MINUTES=9):
+            self.get_check_200("compops:scorer", **self.kw)
+        content = self.last_response.content.decode()
+        for text in (
+            f' data-user="{self.scorer.pk}"',
+            f' data-presses-url="{url}"',
+            f' data-last-event="{event.pk}"',
+            f' data-events="[[{event.pk}, null]]"',
+            ' data-paper-minutes="9"',
+            f' data-login-url="{sign_in}"',
+            f'/scorer.js?v={release}"',
+            f'/scoreboard.js?v={release}"',
+        ):
+            with self.subTest(text):
+                self.assertIn(text, content)
+
     def test_page_has_a_button_to_add_and_to_take_off_for_each_team(self):
         with self.login(self.scorer):
             self.get("compops:scorer", **self.kw)
@@ -826,6 +852,11 @@ class ScorerTests(ScoreboardFixture):
                 "compops:scoreboard-board", data=signals, extra=DATASTAR, **self.kw
             )
         self.assert_http_403_forbidden()
+
+    def test_signed_out_page_is_told_so_and_not_sent_the_sign_in_page(self):
+        signals = {"datastar": '{"board": "scorer"}'}
+        self.get("compops:scoreboard-board", data=signals, extra=DATASTAR, **self.kw)
+        self.assert_http_401_unauthorized()
 
 
 @freeze_time("2026-10-08 19:05 +10:00")
@@ -1689,3 +1720,16 @@ class FrontDoorTests(ScoreboardFixture):
                 self.assertEqual(self.last_response.content.decode().count(link), count)
         self.get_check_200("compops:scoreboard-index", **season)
         self.assertEqual(self.last_response.content.decode().count(link), 0)
+
+    def test_list_of_scoreboards_tells_scorers_to_open_the_match_while_connected(self):
+        season = {"competition": "pacific-cup", "season": "pc26"}
+        advice = "Sign in and open your match while you still have a connection."
+        for user, count in ((self.scorer, 1), (self.outsider, 0)):
+            with self.subTest(user=user), self.login(user):
+                self.get_check_200("compops:scoreboard-index", **season)
+                self.assertEqual(
+                    self.last_response.content.decode().count(advice), count
+                )
+        # Nobody is signed in yet, who may be a scorer.
+        self.get_check_200("compops:scoreboard-index", **season)
+        self.assertEqual(self.last_response.content.decode().count(advice), 1)

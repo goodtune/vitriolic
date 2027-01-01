@@ -1,8 +1,8 @@
 {% extends "tournamentcontrol/competition/compops/base.html" %}
 {% load static tz %}
 {% block title %}Scorer · {{ ground.title }}{% endblock %}
-{% block extracss %}<link rel="stylesheet" href="{% static 'tournamentcontrol/competition/compops/scoreboard.css' %}">{% endblock %}
-{% block body_attrs %}class="scorer" data-signals__ifmissing="{board: 'scorer', pick: 0}" data-indicator="connected" data-init="@get('{{ events_url }}', {retryMaxCount: 1000})"{% endblock %}
+{% block extracss %}<link rel="stylesheet" href="{% static 'tournamentcontrol/competition/compops/scoreboard.css' %}?v={{ version|urlencode }}">{% endblock %}
+{% block body_attrs %}class="scorer" data-signals__ifmissing="{board: 'scorer', pick: 0, connected: false}" data-init="@get('{{ events_url }}', {retry: 'always', retryMaxCount: Infinity})" data-on:compops-reconnect="@get('{{ events_url }}', {retry: 'always', retryMaxCount: Infinity})" data-on:compops-connected="$connected = evt.detail" data-on:compops-pick="$pick = evt.detail"{% endblock %}
 {% block body %}{% timezone tzinfo %}
 <header class="topbar">
 	<span class="brand">SCORER</span>
@@ -11,25 +11,26 @@
 	<span class="sse" data-class:down="!$connected"><i></i> <span data-text="$connected ? 'live updates' : 'reconnecting'">live updates</span></span>
 </header>
 {% partialdef scorer inline %}
+{# The page's script (scorer.js) takes over the forms that say what they press (data-press), as long as the page gives it the address to send them to (data-presses-url). #}
 {# The scorer's copy of the board: the same ids, so scoreboard.js counts its clock too. #}
-<main id="scorer" class="sc-main" data-on-interval__duration.20s="@get('{{ board_url }}')">
+<main id="scorer" class="sc-main" data-on-interval__duration.20s="@get('{{ board_url }}')" data-on:compops-refresh="@get('{{ board_url }}')" data-user="{{ user_pk }}" data-now="{{ now_ms }}"{% if match %} data-match="{{ match.pk }}" data-presses-url="{% url 'compops:scorer-presses' competition=season.competition.slug season=season.slug match_pk=match.pk %}" data-label="{{ ground.title }}, {{ match.date|date:'D j M' }}, {{ match.time|time:'H:i' }}" data-last-event="{{ last_event }}" data-seen="{{ seen }}"{% endif %}>
 	{% if match %}
 		<p class="sc-meta">{{ match.stage.division.title }} · {{ match.time|time:"H:i" }}</p>
 		{% for side, team in sides %}
 			<section class="sc-side">
 				<h2 class="sc-name">{{ team.name }}</h2>
-				<div class="sc-row">
+				<div class="sc-row" data-team="{{ team.name }}" data-score="{{ team.score }}" data-events="{{ team.events_json }}">
 					{% url 'compops:scorer-score' competition=season.competition.slug season=season.slug ground=ground.slug match_pk=match.pk side=side step='down' as down_url %}
-					<form method="post" action="{{ down_url }}" data-on:submit="@post('{{ down_url }}', {contentType: 'form'})">{% csrf_token %}<button class="sc-btn" type="submit" aria-label="Take one off {{ team.name }}"{% if not team.score %} disabled{% endif %}>−</button></form>
+					<form method="post" action="{{ down_url }}" data-press="undo" data-side="{{ side }}" data-on:submit="@post('{{ down_url }}', {contentType: 'form'})">{% csrf_token %}<button class="sc-btn" type="submit" aria-label="Take one off {{ team.name }}"{% if not team.score %} disabled{% endif %}>−</button></form>
 					<output class="sc-score" id="sc-{{ side }}-score">{{ team.score }}</output>
 					{% url 'compops:scorer-score' competition=season.competition.slug season=season.slug ground=ground.slug match_pk=match.pk side=side step='up' as up_url %}
-					<form method="post" action="{{ up_url }}" data-on:submit="@post('{{ up_url }}', {contentType: 'form'})">{% csrf_token %}<input type="hidden" name="ask" value="1"><button class="sc-btn sc-up" type="submit" aria-label="Add one to {{ team.name }}">+</button></form>
+					<form method="post" action="{{ up_url }}" data-press="score" data-side="{{ side }}" data-on:submit="@post('{{ up_url }}', {contentType: 'form'})">{% csrf_token %}<input type="hidden" name="ask" value="1"><button class="sc-btn sc-up" type="submit" aria-label="Add one to {{ team.name }}">+</button></form>
 				</div>
 				{% if team.players and team.latest %}
 					{# Who scored the team's latest score: asked after "+" (the pick signal), or when the scorer opens it. #}
 					{% with latest=team.latest %}
 						{% url 'compops:scorer-player' competition=season.competition.slug season=season.slug ground=ground.slug match_pk=match.pk event_pk=latest.pk as player_url %}
-						<p class="sc-who">
+						<p class="sc-who" data-who="{{ team.who|default:'' }}">
 							{% if team.who %}<span class="sc-who-name">{{ team.who }}</span>{% else %}<span class="sc-who-none">Scorer not named</span>{% endif %}
 							<button class="sc-link" type="button" data-on:click="$pick = {{ latest.pk }}">{% if team.who %}Change{% else %}Who scored?{% endif %}</button>
 						</p>
@@ -37,11 +38,11 @@
 							<p class="sc-pick-q">Who scored for {{ team.name }}?</p>
 							<div class="sc-players">
 								{% for player in team.players %}
-									<form method="post" action="{{ player_url }}" data-on:submit="@post('{{ player_url }}', {contentType: 'form'})">{% csrf_token %}<input type="hidden" name="player" value="{{ player.person_id }}"><button class="sc-player{% if player.person_id == latest.player_id %} on{% endif %}" type="submit">{{ player.numbered_name }}</button></form>
+									<form method="post" action="{{ player_url }}" data-press="player" data-side="{{ side }}" data-event="{{ latest.pk }}" data-on:submit="@post('{{ player_url }}', {contentType: 'form'})">{% csrf_token %}<input type="hidden" name="player" value="{{ player.person_id }}"><button class="sc-player{% if player.person_id == latest.player_id %} on{% endif %}" type="submit">{{ player.numbered_name }}</button></form>
 								{% endfor %}
 							</div>
 							<div class="sc-pick-acts">
-								<form method="post" action="{{ player_url }}" data-on:submit="@post('{{ player_url }}', {contentType: 'form'})">{% csrf_token %}<input type="hidden" name="player" value=""><button class="sc-link" type="submit">Nobody named</button></form>
+								<form method="post" action="{{ player_url }}" data-press="player" data-side="{{ side }}" data-event="{{ latest.pk }}" data-on:submit="@post('{{ player_url }}', {contentType: 'form'})">{% csrf_token %}<input type="hidden" name="player" value=""><button class="sc-link" type="submit">Nobody named</button></form>
 								<button class="sc-link" type="button" data-on:click="$pick = 0">Skip</button>
 							</div>
 						</div>
@@ -59,7 +60,7 @@
 			</section>
 			{% if can_start %}
 				{% url 'compops:scorer-start' competition=season.competition.slug season=season.slug ground=ground.slug match_pk=match.pk as start_url %}
-				<form class="sc-start" method="post" action="{{ start_url }}" data-on:submit="@post('{{ start_url }}', {contentType: 'form'})">{% csrf_token %}<button class="sc-btn sc-go" type="submit">Start the clock</button></form>
+				<form class="sc-start" method="post" action="{{ start_url }}" data-press="start" data-on:submit="@post('{{ start_url }}', {contentType: 'form'})">{% csrf_token %}<button class="sc-btn sc-go" type="submit">Start the clock</button></form>
 			{% endif %}
 		{% endif %}
 	{% else %}
@@ -67,5 +68,7 @@
 	{% endif %}
 </main>
 {% endpartialdef %}
+{# What is waiting on this phone, drawn by scorer.js. It is outside the partial, so no live update touches it. #}
+<section id="sc-waiting" class="sc-waiting" aria-live="polite" aria-label="Scores on this phone" data-login-url="{{ login_url }}" data-paper-minutes="{{ paper_minutes }}" data-sync="{{ sync }}" hidden></section>
 {% endtimezone %}{% endblock %}
-{% block extrajs %}<script src="{% static 'tournamentcontrol/competition/compops/scoreboard.js' %}"></script><script src="{% static 'tournamentcontrol/competition/compops/scorer.js' %}"></script>{% endblock %}
+{% block extrajs %}<script src="{% static 'tournamentcontrol/competition/compops/scoreboard.js' %}?v={{ version|urlencode }}"></script><script src="{% static 'tournamentcontrol/competition/compops/scorer.js' %}?v={{ version|urlencode }}"></script>{% endblock %}
