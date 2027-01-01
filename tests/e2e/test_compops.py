@@ -1172,6 +1172,8 @@ def test_public_match_page_follows_the_live_score_without_a_reload(
         # At a venue whose clocks start on time, the first score starts it.
         scoring.get_by_role("button", name="Add one to Australia").click()
         expect(scoring.locator("#sc-home-score")).to_have_text("1")
+        # The phone shows a score before the server has it.
+        expect(scoring.locator("#sc-waiting")).to_have_text("All scores sent")
 
         page.goto(match_url)
         live = page.locator("#match-live")
