@@ -23,6 +23,7 @@ import asyncio
 import datetime
 import re
 import time
+import uuid
 from contextlib import aclosing, suppress
 from unittest import mock
 
@@ -208,6 +209,51 @@ def presses_kept(page):
             .map((key) => JSON.parse(localStorage.getItem(key)))
             .sort((one, other) => one.n - other.n)"""
     )
+
+
+def keep_press(page, match, user, made):
+    """
+    Load the page with a score of ``user``'s for ``match`` on the phone, made
+    at ``made``. Return it, and the address it is sent to.
+    """
+    url = reverse(
+        "compops:scorer-presses",
+        kwargs={
+            "competition": SCORER_NAMES["competition"],
+            "season": SCORER_NAMES["season"],
+            "match_pk": match.pk,
+        },
+    )
+    press = {
+        "id": str(uuid.uuid4()),
+        "n": 1,
+        "match": str(match.pk),
+        "url": url,
+        "label": "Field 1, earlier",
+        "user": str(user.pk),
+        "device": "phone-1",
+        "kind": "score",
+        "side": "home",
+        "at": int(made.timestamp() * 1000),
+        "known": None,
+    }
+    page.evaluate(
+        "(press) => localStorage.setItem("
+        "'compops:scorer:press:' + press.id, JSON.stringify(press))",
+        press,
+    )
+    reload_connected(page)
+    return press, url
+
+
+def sign_in_as_another(page, network, login, season, users):
+    """Another scorer signs in on the phone, in another tab."""
+    other = users.objects.create_user(username="other", password="password")
+    assign_perm("competition.score_season", other, season)
+    Session.objects.all().delete()
+    tab = page.context.new_page()
+    login(tab, network.url, "other")
+    tab.close()
 
 
 def assert_says(page, text):
@@ -626,6 +672,116 @@ def test_presses_more_than_twelve_hours_old_are_not_sent_unasked(phone, network,
     assert match.events.count() == 0
     phone.get_by_role("button", name="Send", exact=True).click()
     assert_counted(phone, match, 1)
+
+
+def test_a_score_the_server_has_is_not_offered_to_another_scorer(
+    phone,
+    network,
+    match,
+    login,
+    tournament,  # noqa: F811
+    django_user_model,
+):
+    """The server took it and the reply was lost: to send it again is wrong."""
+    # Whatever is sent after it gets no further until the scorer has changed.
+    phone.route("**/presses/", lambda route: route.fulfill(status=503))
+    lose_next_reply(phone)
+    press_plus(phone)
+    wait_for(phone, lambda: match.events.count() == 1)
+    sign_in_as_another(phone, network, login, tournament["season"], django_user_model)
+    phone.unroute("**/presses/")
+    # The page is brought up to date, and then says who is signed in.
+    reload_connected(phone)
+    pass_time(phone, 5)
+    expect(phone.locator("#sc-waiting")).to_have_text("All scores sent")
+    assert_counted(phone, match, 1)
+    # It is kept for the scorer who made it, to be told what became of it.
+    assert len(presses_kept(phone)) == 1
+
+
+def test_a_taken_over_score_the_server_has_is_not_called_uncounted(
+    phone,
+    network,
+    login,
+    tournament,  # noqa: F811
+    django_user_model,
+):
+    """For a match not on the page, which cannot tell that it was counted."""
+    upcoming = tournament["upcoming"]
+    scorer = django_user_model.objects.get(username="scorer")
+    press, _url = keep_press(phone, upcoming, scorer, timezone.now())
+    wait_for(phone, lambda: upcoming.events.count() == 1)
+    sign_in_as_another(phone, network, login, tournament["season"], django_user_model)
+    # As it would be had the reply been lost.
+    phone.evaluate(
+        "(press) => localStorage.setItem("
+        "'compops:scorer:press:' + press.id, JSON.stringify(press))",
+        press,
+    )
+    reload_connected(phone)
+    # Only what needs asking is on the phone: nothing is said to be all sent.
+    expect(phone.locator("#sc-waiting")).not_to_contain_text("All scores sent")
+    phone.get_by_role("button", name="Send as mine").click()
+    assert_says(phone, "had already reached the server")
+    assert_says(phone, "Check the score before adding it again.")
+    expect(phone.locator("#sc-waiting")).not_to_contain_text("not counted")
+    assert upcoming.events.count() == 1
+
+
+# --- two matches at once -----------------------------------------------
+
+
+@pytest.mark.parametrize("status", [403, 404])
+def test_a_press_is_sent_at_once_while_another_matchs_is_held(
+    phone,
+    match,
+    tournament,  # noqa: F811
+    django_user_model,
+    status,
+):
+    url = reverse(
+        "compops:scorer-presses",
+        kwargs={
+            "competition": SCORER_NAMES["competition"],
+            "season": SCORER_NAMES["season"],
+            "match_pk": tournament["upcoming"].pk,
+        },
+    )
+    body = '{"error": "not-allowed", "reason": "No."}'
+    phone.route(f"**{url}", lambda route: route.fulfill(status=status, body=body))
+    scorer = django_user_model.objects.get(username="scorer")
+    keep_press(phone, tournament["upcoming"], scorer, timezone.now())
+    assert_says(phone, "held on this phone" if status == 404 else "could not be sent")
+    # What the page sends as it connects is over.
+    expect(phone.locator(".sse")).to_have_text("live updates")
+    phone.wait_for_timeout(1000)
+    # No time is passed on the page's clock: a few seconds of its own do.
+    press_plus(phone)
+    assert_counted(phone, match, 1)
+    assert len(presses_kept(phone)) == 1
+
+
+def test_an_answer_given_while_a_press_is_being_sent_is_acted_on(
+    phone,
+    match,
+    tournament,  # noqa: F811
+    django_user_model,
+):
+    upcoming = tournament["upcoming"]
+    scorer = django_user_model.objects.get(username="scorer")
+    made = timezone.now() - datetime.timedelta(hours=13)
+    keep_press(phone, upcoming, scorer, made)
+    assert_says(phone, "more than 12 hours old")
+    being_sent = []
+    phone.route("**/presses/", being_sent.append, times=1)
+    press_plus(phone)
+    wait_for(phone, lambda: being_sent)
+    phone.get_by_role("button", name="Send", exact=True).click()
+    being_sent[0].continue_()
+    wait_for(phone, lambda: upcoming.events.count() == 1)
+    assert upcoming.events.count() == 1
+    assert_counted(phone, match, 1)
+    expect(phone.locator("#sc-waiting")).to_have_text("All scores sent")
 
 
 # --- when they cannot be sent ------------------------------------------

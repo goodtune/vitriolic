@@ -359,8 +359,9 @@
       tell(document.body, "compops-pick", 0);
     }
     draw();
-    // While the page is waiting to try again, a press waits with the others.
-    if (timer === null) {
+    // A press waits with the others while the page waits to try again after a
+    // failure, but not because another match's presses are held.
+    if (timer === null || !failures) {
       flush();
     }
   }
@@ -372,6 +373,8 @@
   var auth = { user: null, token: null };
   var signedOut = false;
   var sending = false;
+  // Asked to send while it was sending: there may be more that can go now.
+  var wanted = false;
   var failures = 0;
   var timer = null;
   // What is known of a user's presses for a match, by user and address.
@@ -386,11 +389,29 @@
     return states[key];
   }
 
+  // The server has answered for a press that the page's copy lists, though
+  // the answer may not have reached this phone. Its own scorer's page asks
+  // again and is told; it is not for another scorer to send. This is stored,
+  // because the page lists only the presses of the match it shows.
+  function markSeen() {
+    var element = main();
+    var seen = ((element && element.dataset.seen) || "").split(" ");
+    waiting().forEach(function (press) {
+      if (!press.seen && seen.indexOf(press.id) !== -1) {
+        press.seen = true;
+        save(press);
+      }
+    });
+  }
+
   // The presses that wait, for one user and one match at a time.
   function groups() {
     var found = [];
     var byKey = {};
     waiting().forEach(function (press) {
+      if (press.seen && press.user !== auth.user) {
+        return;
+      }
       var key = press.user + " " + press.url;
       if (!byKey[key]) {
         byKey[key] = { url: press.url, state: stateOf(press), presses: [] };
@@ -562,9 +583,14 @@
     var tried = [];
     var fresh = false;
     for (;;) {
-      var next = groups().filter(function (group) {
+      var left = groups().filter(function (group) {
         return tried.indexOf(group.state) === -1;
-      })[0];
+      });
+      // A match whose presses are held does not hold up another's.
+      var next =
+        left.filter(function (group) {
+          return !group.state.held;
+        })[0] || left[0];
       if (signedOut || auth.token === null) {
         var url = next ? next.url : here && here.dataset.pressesUrl;
         if (!url) {
@@ -606,6 +632,7 @@
 
   async function flush() {
     if (sending) {
+      wanted = true;
       return;
     }
     clearTimeout(timer);
@@ -616,12 +643,13 @@
       return;
     }
     sending = true;
+    wanted = false;
     var again = false;
     try {
       await sendAll();
       failures = 0;
       again = groups().some(function (group) {
-        return group.state.held && !question(group);
+        return !question(group);
       });
     } catch (error) {
       if (error !== LATER) {
@@ -632,7 +660,9 @@
       again = true;
     }
     sending = false;
-    if (again) {
+    if (wanted && !failures) {
+      flush();
+    } else if (again) {
       later();
     }
     draw();
@@ -950,14 +980,27 @@
       player: "Who scored for " + teamOf(press, match) + " was not saved",
     }[press.kind];
     var where = match && match.url === press.url ? "" : " (" + press.label + ")";
+    var text =
+      what + where + ": " + press.refused.reason +
+      (press.kind === "player"
+        ? " The score still counts, and the name can be added in the admin."
+        : "");
+    if (press.refused.code === "id-used") {
+      // The first scorer's page sent it, and the reply was lost.
+      text =
+        {
+          score: "The score for " + teamOf(press, match),
+          undo: "Taking one off " + teamOf(press, match),
+          start: "Starting the clock",
+          player: "Who scored for " + teamOf(press, match),
+        }[press.kind] +
+        " at " + time + where +
+        " had already reached the server. Check the score before adding it again.";
+    }
     return {
       key: press.id,
       kind: "bad",
-      text:
-        what + where + ": " + press.refused.reason +
-        (press.kind === "player"
-          ? " The score still counts, and the name can be added in the admin."
-          : ""),
+      text: text,
       actions: [
         action("Dismiss", function () {
           drop(press);
@@ -1032,7 +1075,7 @@
           "This browser cannot keep scores. If you close this page, those not sent are lost.",
       });
     }
-    if (!mine.length && !signedOut) {
+    if (!mine.length && !held.length && !signedOut) {
       found.unshift({
         key: "sent",
         kind: "ok",
@@ -1122,6 +1165,7 @@
       synced = element.dataset.now;
       window.compopsScoreboard.sync(synced);
     }
+    markSeen();
     var match = board();
     if (match) {
       drawClock(match);

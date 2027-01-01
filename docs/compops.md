@@ -133,6 +133,7 @@ A strip at the bottom of the page says how things are:
 | 2 scores are more than 12 hours old | send them or discard them |
 | 3 scores could not be sent | ask whoever runs the competition; the phone keeps them |
 | A score was not counted, and why | put it right, then press "Dismiss" |
+| A score had already reached the server | check the score before adding it again, then press "Dismiss" |
 
 For scorers:
 
