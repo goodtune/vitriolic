@@ -65,8 +65,27 @@
   var offset = null;
   var slewed = null;
 
+  // Some browsers stop performance.now() while the device sleeps, so a page
+  // that is offline wakes with its clock behind by as long as it slept. The
+  // time of day goes on, and may be used to put that right (allowForSleep):
+  // by how much it has moved further than the page's clock since the server
+  // last said its time. A little is not sleep, and a move backwards is the
+  // device's clock being set. Only the scorer's page asks for this.
+  var ASLEEP = 2000;
+  var allowed = false;
+  var ahead = null;
+
+  function slept() {
+    if (!allowed || ahead === null) {
+      return 0;
+    }
+    var further = Date.now() - pageNow() - ahead;
+    return further > ASLEEP ? further : 0;
+  }
+
   function sync(serverNow) {
     var at = pageNow();
+    ahead = Date.now() - at;
     samples.push([at, Number(serverNow) - at]);
     while (samples.length > 1 && at - samples[0][0] > WINDOW) {
       samples.shift();
@@ -84,15 +103,16 @@
     if (target === null) {
       return at;
     }
+    var sleep = slept();
     var gap = target - (offset === null ? target : offset);
-    var reach = slewed === null ? 0 : (at - slewed) * SLEW;
+    var reach = slewed === null ? 0 : Math.max(0, at - slewed) * SLEW;
     if (offset === null || Math.abs(gap) > FAR || Math.abs(gap) <= reach) {
       offset = target;
     } else {
       offset += gap > 0 ? reach : -reach;
     }
     slewed = at;
-    return at + offset;
+    return at + offset + sleep;
   }
 
   var last = null;
@@ -380,6 +400,10 @@
     sync: sync,
     // The server's time, as the clock is counted with.
     now: serverTime,
+    // Count the time that the device slept while it was offline.
+    allowForSleep: function () {
+      allowed = true;
+    },
     horn: horn,
   };
 

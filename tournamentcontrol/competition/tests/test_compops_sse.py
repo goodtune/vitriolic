@@ -1027,8 +1027,9 @@ class ScoreboardEventsTests(SseFixture, TestCase):
             await reader.close()
 
     async def test_scorers_copy_is_for_those_who_may_score(self):
+        # Not a redirect: the page would show the sign-in page in its place.
         response = await self.connect({"board": "scorer"})
-        self.assert_http_302_found(response)
+        self.assert_http_401_unauthorized(response)
         await self.async_client.aforce_login(self.user)
         response = await self.connect({"board": "scorer"})
         self.assert_http_403_forbidden(response)

@@ -7,6 +7,7 @@ Mount it from a project's urls.py::
     urlpatterns += [path("compops/", CompOpsSite().urls)]
 """
 
+import json
 import logging
 from functools import wraps
 
@@ -33,6 +34,7 @@ from django.urls import include, path, re_path, reverse
 from django.utils import timezone
 from django.utils.translation import gettext
 
+from touchtechnology.common.backgrounds import library_version
 from touchtechnology.common.decorators import (
     login_required_m,
     never_cache_m,
@@ -49,6 +51,10 @@ from tournamentcontrol.competition.compops import (
     streams,
 )
 from tournamentcontrol.competition.compops.days import day_kwargs, parse_day
+from tournamentcontrol.competition.compops.default_settings import (
+    SCOREBOARD_SYNC,
+    SCORER_PAPER_MINUTES,
+)
 from tournamentcontrol.competition.compops.fragments import (
     render_counts,
     render_fragment,
@@ -64,7 +70,11 @@ from tournamentcontrol.competition.compops.permissions import (
     scorer_seasons,
     staff_required,
 )
-from tournamentcontrol.competition.compops.responses import fragment_response, patches
+from tournamentcontrol.competition.compops.responses import (
+    fragment_response,
+    patches,
+    signed_out,
+)
 from tournamentcontrol.competition.forms import MatchResultForm, MatchStatisticFormset
 from tournamentcontrol.competition.models import (
     Ground,
@@ -1418,12 +1428,18 @@ class CompOpsSite(Application):
     def scorer_context(self, request, season, ground):
         """
         The board's context, and for the scorer's page each team's players
-        and its latest live score, so the page can ask who scored it.
+        and its latest live score, so the page can ask who scored it, and
+        what its script needs to tell its own presses from what is counted
+        already (``presses.known``).
         """
         context = self.scoreboard_context(request, season, ground)
+        context["user_pk"] = str(request.user.pk)
         match = context["match"]
         if match is None:
             return context
+        known = presses.known(match)
+        context["last_event"] = str(known["event"] or "")
+        context["seen"] = " ".join(known["presses"])
         for side, team in context["sides"]:
             linked = getattr(match, f"{side}_team")
             team["players"] = (
@@ -1431,6 +1447,7 @@ class CompOpsSite(Application):
                 if linked is not None
                 else []
             )
+            team["events_json"] = json.dumps(known["scores"][side])
             team["latest"] = latest = match.latest_score(side)
             if latest is not None and latest.player is not None:
                 named = [p for p in team["players"] if p.person_id == latest.player_id]
@@ -1525,7 +1542,7 @@ class CompOpsSite(Application):
         board = (read_signals(request) or {}).get("board", "display")
         if board == "scorer":
             if not request.user.is_authenticated:
-                return redirect_to_login(request.get_full_path())
+                return signed_out()
             require(can_score(request.user, season))
         (html,) = self.scoreboard_fragments(request, season, ground, board)
         return fragment_response(request, html)
@@ -1535,6 +1552,10 @@ class CompOpsSite(Application):
     def scorer(self, request, season, ground, **kwargs):
         """The scorer's page: the board's match, and the buttons that keep it."""
         context = self.scorer_context(request, season, ground)
+        context["version"] = library_version()
+        context["paper_minutes"] = str(SCORER_PAPER_MINUTES)
+        context["sync"] = str(float(SCOREBOARD_SYNC))
+        context["login_url"] = redirect_to_login(request.get_full_path()).url
         return self.render(request, self.template_path("scorer.html"), context)
 
     @staticmethod

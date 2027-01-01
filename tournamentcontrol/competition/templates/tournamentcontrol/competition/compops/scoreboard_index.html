@@ -8,6 +8,9 @@
 </header>
 <main class="index">
 	<h1>Scoreboards · {{ season }}</h1>
+	{% if can_score or not user.is_authenticated %}
+		<p class="sub">Keeping the score? Sign in and open your match while you still have a connection. If it drops, keep scoring: the phone keeps your scores, and sends them when the connection is back.</p>
+	{% endif %}
 	<ul class="list">
 		{% for ground in grounds %}
 			<li><a class="item" href="{% url 'compops:scoreboard' competition=season.competition.slug season=season.slug ground=ground.slug %}"><span class="title">{{ ground.title }}</span><span class="comp">{{ ground.venue.title }}</span></a><a class="btn" href="{% url 'compops:scoreboard-overlay' competition=season.competition.slug season=season.slug ground=ground.slug %}">Overlay</a>{% if can_score %}<a class="btn" href="{% url 'compops:scorer' competition=season.competition.slug season=season.slug ground=ground.slug %}">Scorer</a>{% endif %}</li>

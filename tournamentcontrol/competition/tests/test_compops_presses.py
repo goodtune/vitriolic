@@ -375,6 +375,14 @@ class ChangedElsewhereTests(PressesFixture):
             ([sent["id"]], False, (3, 0)),
         )
 
+    def test_late_press_is_still_late_when_the_match_was_put_off_since(self):
+        self.first.record_event(MatchEvent.Kind.SCORE, "home")
+        Match.objects.filter(pk=self.first.pk).update(date=datetime.date(2026, 10, 9))
+        answer = self.send(
+            press("score", at(18), side="home"), last_event=self.known.pk
+        )
+        self.assertEqual((answer["changed"], self.score()), (True, (2, 0)))
+
     def test_press_of_thirty_seconds_is_not_late(self):
         self.first.record_event(MatchEvent.Kind.SCORE, "home")
         answer = self.send(
@@ -510,6 +518,12 @@ class PlayerNamedTests(PressesFixture):
         self.assertEqual(self.players(), [self.seven.pk, self.nine.pk])
         self.assertEqual(self.scored(), event.pk)
 
+    def test_overlay_passes_over_a_late_score_of_a_match_put_off_since(self):
+        Match.objects.filter(pk=self.first.pk).update(date=datetime.date(2026, 10, 9))
+        late = press("score", at(18), side="home")
+        self.send(late, self.named(late, self.seven, at(19, 5)))
+        self.assertEqual((self.players(), self.scored()), ([self.seven.pk], None))
+
     def test_overlay_passes_over_a_name_that_arrived_late(self):
         score = press("score", at(19, 5), side="home")
         self.send(score)
@@ -520,6 +534,40 @@ class PlayerNamedTests(PressesFixture):
             # Named again, in time: the last name given is what counts.
             self.send(self.named(score, self.nine, at(19, 8)))
         self.assertEqual(self.scored(), self.first.events.get().pk)
+
+
+@freeze_time("2026-10-08 19:05 +10:00")
+class KnownTests(PressesFixture):
+    """What the page is told, to tell its own presses from those counted."""
+
+    def test_match_with_no_events_has_nothing_to_know(self):
+        self.assertEqual(
+            presses.known(self.first),
+            {"event": None, "scores": {"home": [], "away": []}, "presses": []},
+        )
+
+    def test_live_scores_are_listed_oldest_first_with_the_press_that_made_them(self):
+        by_button = self.first.record_event(MatchEvent.Kind.SCORE, "home")
+        # Made before the button's, though it arrived after it.
+        early = press("score", at(19, 4, 50), side="home")
+        taken_off = press("score", at(19, 4, 55), side="away")
+        undo = press("undo", at(19, 4, 56), press=taken_off["id"])
+        self.send(early, taken_off, undo)
+        known = presses.known(self.first)
+        self.assertEqual(
+            known["scores"],
+            {
+                "home": [
+                    [ScorerPress.objects.get(pk=early["id"]).event_id, early["id"]],
+                    [by_button.pk, None],
+                ],
+                "away": [],
+            },
+        )
+        self.assertEqual(known["event"], self.first.events.latest("pk").pk)
+        self.assertCountEqual(
+            known["presses"], [item["id"] for item in (early, taken_off, undo)]
+        )
 
 
 @freeze_time("2026-10-08 19:05 +10:00")
@@ -598,6 +646,7 @@ class AccessTests(PressesFixture):
             "a long device": json.dumps(batch | {"device": "x" * 65}),
             "a last event that is no number": json.dumps(batch | {"last_event": "1"}),
             "a press that is no object": json.dumps(batch | {"presses": ["score"]}),
+            "nested too deeply": "[" * 200_000,
         }
         for name, body in bodies.items():
             with self.subTest(name), self.login(self.scorer):
@@ -715,7 +764,7 @@ class TogetherTests(TransactionTestCase):
         sent = press("score", self.now, side="home")
         batch = presses.read(json.dumps({"device": DEVICE, "presses": [sent]}))
         (_id, read), now = batch.presses[0], timezone.now()
-        args = (None, self.scorer, batch, read, now, now)
+        args = (None, self.scorer, batch, read, now)
         presses._record_one(other, *args)
         row = presses._record_one(match, *args)
         match.refresh_from_db()

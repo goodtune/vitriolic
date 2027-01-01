@@ -117,10 +117,56 @@ Nothing in the log saves the match, so the log never moves a ladder.
 A match is in progress (`Match.in_progress`, `Match.objects.in_progress()`) when it is not a bye, has no result and has started: it has a start event, a live score or a clock started by hand.
 A venue whose clocks start on time records no start event, so a match there is in progress from its first score.
 
+### When the connection drops
+
+The scorer's page keeps every press on the phone until the server confirms it, so a scorer can keep a whole match with no connection.
+A strip at the bottom of the page says how things are:
+
+| It says | What to do |
+| --- | --- |
+| All scores sent | nothing |
+| 3 scores waiting to be sent | keep scoring; they are sent when the connection is back |
+| No connection for 5 minutes or more | keep scoring, and keep the paper scorecard as well |
+| Sign in again to send 3 scores | follow the link, sign in on the tab it opens, and come back |
+| The score was changed elsewhere | choose "Add mine", or "Discard mine" if the other phone recorded the same scores |
+| 1 score by another scorer is on this phone | send it as yours, discard it, or leave it for the scorer who made it |
+| 2 scores are more than 12 hours old | send them or discard them |
+| 3 scores could not be sent | ask whoever runs the competition; the phone keeps them |
+| A score was not counted, and why | put it right, then press "Dismiss" |
+
+For scorers:
+
+- Open the match and sign in while there is still a connection.
+  Without one the page cannot be opened, nor usefully loaded again, and it cannot move to the next match.
+- Keep the page open until it says "All scores sent".
+  Scores are sent only while a scorer's page is open; any scorer's page on the same phone sends them, whichever match it shows.
+- Scores are kept in one browser, at one address of the site.
+  Clearing the browser's data loses them, and so can private browsing.
+- A player can be named once the score has been sent.
+
+For deployments:
+
+- The page suggests the paper scorecard after `COMPOPS_SCORER_PAPER_MINUTES` without a connection.
+- A press is tried again after a second, then at longer intervals up to 30 seconds, and at once when the browser says that it is online or the page is shown again.
+  Only a 200 that names a press removes it from the phone.
+- Until they are sent, a phone's scores are not on the boards, the overlay or the public match page, and the server cannot tell that they exist.
+  Check the score with the scorer before entering a result.
+- Deploy away from match days, and load any open scorer's page again afterwards.
+  An open page goes on with the script it has, and sends its presses to the buttons' own addresses, as does a browser with no script.
+- A release before this one has no address for these presses.
+  After a rollback, a phone holds the ones it has and says so, and sends them once the address is there again; it never sends them by the buttons' own addresses, which could count them twice.
+- A site that replaces `compops/scorer.html` has to take its forms' `data-press` attributes, the `data-` attributes of `#scorer`, `.sc-row` and `.sc-who`, and `#sc-waiting` from this one.
+  Without `data-presses-url` the buttons work as they did before.
+
+What is stored is in `localStorage`, one key for each press, with the keys of the match, the user and the player and a label of the ground and time, and nobody's name.
+
+The clock on the page goes on without a connection.
+If the device sleeps meanwhile, the page allows for it by the time of day; setting the device's clock by hand while offline can put the time of a press out.
+
 ### Presses sent by a script
 
-A scorer's page can keep its presses and send them when it has a connection, to `compops:scorer-presses` (`<competition>/<season>/match/<match>/presses/`).
-The page's own buttons do not use this address yet; they post each press to an address of its own, with no id, and those presses are counted as they arrive.
+The scorer's page sends its presses to `compops:scorer-presses` (`<competition>/<season>/match/<match>/presses/`).
+Its buttons also have addresses of their own, used when the script is not there; those presses have no id, and are counted as they arrive.
 
 Each press has an id that the browser makes, a UUID, and is kept as one row of `ScorerPress` (`competition_scorerpress`).
 
@@ -130,7 +176,7 @@ Each press has an id that the browser makes, a UUID, and is kept as one row of `
 | `match`, `user` | the match it is for and who sent it |
 | `device` | a random id that the browser keeps: up to 64 letters, digits, `-` and `_` |
 | `kind` | `score`, `undo` (a score taken off), `start` (the clock) or `player` (who scored) |
-| `made_at`, `received_at` | when the button was pressed, and when the press reached the server |
+| `made_at`, `received_at` | when the button was pressed, as the phone told it but never in the future, and when the press reached the server |
 | `outcome` | `recorded`, `unchanged` (what it asks for was so already) or `refused` |
 | `refusal` | why it was refused |
 | `event` | the event it made, if any; for `player`, the score that was named |
@@ -205,6 +251,7 @@ The page can show its scorer the current score, and send the batch again with `c
 
 After "+" the scorer's page asks who scored, from the scoring team's linked people who are players.
 The score is recorded first, so the question never holds up a press, and the scorer can skip it or keep pressing.
+A score that took more than 30 seconds to send is not asked about, but can still be named.
 While a score is the team's latest, the scorer can change its player or say that nobody is named.
 An older score is put right in the admin.
 
@@ -595,6 +642,7 @@ assign_perm("competition.stream_season", user, season)
 | `COMPOPS_EVENTS_KEEPALIVE` | `20` | seconds between SSE keep-alive comments |
 | `COMPOPS_SCOREBOARD_SYNC` | `10` | seconds between the times a scoreboard is told the server's time |
 | `COMPOPS_OVERLAY_SCORED_SECONDS` | `8` | seconds an overlay shows who scored across its bar |
+| `COMPOPS_SCORER_PAPER_MINUTES` | `5` | minutes without a connection before a scorer's page suggests keeping the paper scorecard as well; `None` for never |
 | `COMPOPS_SCOREBOARD_BACKGROUND` | `None` | a background theme to put behind every board (see Branding); `None` for none |
 | `COMPOPS_ACTIVITY_LENGTH` | `50` | events kept for the activity feed |
 

@@ -18,6 +18,15 @@ def fragment_response(request, html, mode=None):
     return HttpResponse(html)
 
 
+def signed_out():
+    """
+    Answer a scorer's page whose sign-in has expired. Datastar follows a
+    redirect and would put the sign-in page in the place of the scorer's, with
+    the presses it is waiting to send, so the page is only told.
+    """
+    return HttpResponse(status=401)
+
+
 def patches(request, fragments, signals=None, redirect_to="", page=None, mode=None):
     """
     Answer a change either as Datastar patches or, for a plain browser, with
