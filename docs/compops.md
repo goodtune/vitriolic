@@ -177,12 +177,17 @@ The answer says what became of each press:
 }
 ```
 
-- `recorded` lists the presses the page can forget, those that changed nothing among them. A press that is in neither list has not been recorded.
-- An id seen before gets the same answer and changes nothing. An id used for another match, or by another user, is refused.
-- A batch is one transaction under the match's lock, and the boards are told once. A refused press does not stop the others.
+- `recorded` lists the presses the page can forget, those that changed nothing among them.
+  A press that is in neither list has not been recorded.
+- An id seen before gets the same answer and changes nothing.
+  An id used for another match, or by another user, is refused.
+- A batch is one transaction under the match's lock, and the boards are told once.
+  A refused press does not stop the others.
 - An event has the time its press was made, never in the future nor before the match's day, and its period and seconds left are worked out from that time.
-- A clock started late runs from when the button was pressed. A running clock keeps its start.
-- A match that has moved to another ground, or has a result, still takes presses. Its result does not change.
+- A clock started late runs from when the button was pressed.
+  A running clock keeps its start.
+- A match that has moved to another ground, or has a result, still takes presses.
+  Its result does not change.
 
 If the oldest new press is more than 30 seconds old and another device or the admin has recorded a score, a correction or a dismissal since `last_event`, nothing new is recorded and `changed` is `true`.
 The page can show its scorer the current score, and send the batch again with `confirmed` set to `true`.

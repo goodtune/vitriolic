@@ -7,9 +7,10 @@ was made. The buttons that send no id are in ``test_compops_match_events``.
 import datetime
 import json
 import threading
+import time
 import uuid
 
-from django.db import connection
+from django.db import connection, transaction
 from django.test import Client, TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -515,8 +516,9 @@ class PlayerNamedTests(PressesFixture):
         with freeze_time(at(19, 7)):
             self.send(self.named(score, self.seven, at(19, 6)))
             self.assertEqual((self.players(), self.scored()), ([self.seven.pk], None))
+        with freeze_time(at(19, 8)):
             # Named again, in time: the last name given is what counts.
-            self.send(self.named(score, self.nine, at(19, 7)))
+            self.send(self.named(score, self.nine, at(19, 8)))
         self.assertEqual(self.scored(), self.first.events.get().pk)
 
 
@@ -641,8 +643,23 @@ class TogetherTests(TransactionTestCase):
         self.scorer = factories.UserFactory.create()
         assign_perm("competition.score_season", self.scorer, self.season)
 
+    def wait_for_blocked(self, count):
+        """Wait until ``count`` connections wait for a lock that this one has."""
+        deadline = time.monotonic() + 30
+        with connection.cursor() as cursor:
+            while time.monotonic() < deadline:
+                cursor.execute(
+                    "SELECT count(*) FROM pg_locks WHERE NOT granted AND pid IN "
+                    "(SELECT pid FROM pg_stat_activity "
+                    "WHERE datname = current_database())"
+                )
+                if cursor.fetchone()[0] >= count:
+                    return
+                time.sleep(0.01)
+        self.fail("The batches never waited for the match.")
+
     def send_together(self, sent, matches):
-        barrier = threading.Barrier(len(matches))
+        """Send a batch for each of ``matches``, all held up until all wait."""
         answers = []
 
         def send(match):
@@ -653,7 +670,6 @@ class TogetherTests(TransactionTestCase):
                     "compops:scorer-presses",
                     args=[self.season.competition.slug, self.season.slug, match.pk],
                 )
-                barrier.wait()
                 answer = client.post(
                     url,
                     data={"device": DEVICE, "presses": sent},
@@ -664,8 +680,12 @@ class TogetherTests(TransactionTestCase):
                 connection.close()
 
         threads = [threading.Thread(target=send, args=(m,)) for m in matches]
-        for thread in threads:
-            thread.start()
+        with transaction.atomic():
+            for match in matches:
+                match._lock()
+            for thread in threads:
+                thread.start()
+            self.wait_for_blocked(len(threads))
         for thread in threads:
             thread.join()
         return answers
