@@ -36,6 +36,7 @@ from playwright.sync_api import Error as PlaywrightError, expect
 
 from tests.e2e.test_compops import (  # noqa: F401
     SCORER_NAMES,
+    SQUAD,
     tournament,
 )
 from tests.e2e.test_scoreboard_soak import JitterProxy
@@ -45,6 +46,7 @@ from tournamentcontrol.competition.models import (
     Match,
     MatchEvent,
     ScorerPress,
+    TeamAssociation,
 )
 
 # Longer than Datastar's ten retries, which are spent in 181 seconds.
@@ -585,21 +587,240 @@ def test_scores_of_an_earlier_match_are_sent_and_named(phone, network, tournamen
     assert (match.events.count(), upcoming.events.count()) == (2, 0)
 
 
+# --- who scored, before the score is sent -------------------------------
+
+
+def player(match, number):
+    return TeamAssociation.objects.get(team=match.home_team, number=number)
+
+
+def question(page):
+    return page.locator("#sc-pick-home")
+
+
+def name(page, who):
+    """Answer the question, which has to be there, with ``who``."""
+    question(page).get_by_role("button", name=who, exact=True).click()
+    expect(question(page)).to_be_hidden()
+
+
+def assert_named(page, who):
+    expect(page.locator(".sc-who").first.locator("span")).to_have_text(who)
+
+
+def reconnect_and_send(page, network):
+    network.restore()
+    pass_time(page, 5)
+    wait_for(page, lambda: presses_kept(page) == [])
+    expect(page.locator("#sc-waiting")).to_have_text("All scores sent")
+
+
+def players_named(match):
+    """Who is named for each of the match's events, the oldest first."""
+    return list(match.events.order_by("pk").values_list("player", flat=True))
+
+
+def test_a_score_is_named_before_it_is_sent(phone, network, match, screenshot_dir):
+    last = player(match, SQUAD)
+    press_plus_offline(phone, network)
+    expect(question(phone).get_by_role("button")).to_have_count(SQUAD + 2)
+    pass_time(phone, 5)
+    assert_says(phone, "1 score waiting to be sent. Keep scoring.")
+    # A full squad does not squeeze what is waiting out of sight.
+    hidden = phone.locator("#sc-waiting").evaluate(
+        "(strip) => strip.scrollHeight - strip.clientHeight"
+    )
+    assert hidden == 0
+    phone.screenshot(path=str(screenshot_dir / "compops_scorer_waiting_who_scored.png"))
+    # The last of a full squad can be reached above what is waiting.
+    name(phone, last.numbered_name)
+    assert_named(phone, last.numbered_name)
+    phone.screenshot(path=str(screenshot_dir / "compops_scorer_waiting_named.png"))
+    assert_says(phone, "1 score waiting to be sent. Keep scoring.")
+    score, named = presses_kept(phone)
+    assert (named["press"], named["player"]) == (score["id"], str(last.person_id))
+    stored = phone.evaluate("JSON.stringify(localStorage)")
+    assert (last.person.first_name in stored, last.person.last_name in stored) == (
+        False,
+        False,
+    )
+    reconnect_and_send(phone, network)
+    assert_counted(phone, match, 1)
+    assert players_named(match) == [last.person_id]
+    assert_named(phone, last.numbered_name)
+
+
+def test_a_waiting_name_can_be_changed_and_cleared(phone, network, match):
+    seven, nine = player(match, 7), player(match, 9)
+    press_plus_offline(phone, network, times=2)
+    name(phone, seven.numbered_name)
+    phone.get_by_role("button", name="Change").click()
+    expect(question(phone).locator(".sc-player.on")).to_have_text(seven.numbered_name)
+    name(phone, nine.numbered_name)
+    assert_named(phone, nine.numbered_name)
+    # Only the last answer is sent.
+    assert [press["kind"] for press in presses_kept(phone)] == [
+        "score",
+        "score",
+        "player",
+    ]
+    phone.get_by_role("button", name="Change").click()
+    question(phone).get_by_role("button", name="Skip").click()
+    expect(question(phone)).to_be_hidden()
+    assert_named(phone, nine.numbered_name)
+    phone.get_by_role("button", name="Change").click()
+    name(phone, "Nobody named")
+    assert_named(phone, "Scorer not named")
+    phone.get_by_role("button", name="Who scored?").click()
+    name(phone, seven.numbered_name)
+    reconnect_and_send(phone, network)
+    assert_counted(phone, match, 2)
+    assert players_named(match) == [None, seven.person_id]
+
+
+def test_a_name_the_server_has_can_be_cleared_offline(phone, network, match):
+    seven = player(match, 7)
+    press_plus(phone)
+    name(phone, seven.numbered_name)
+    wait_for(phone, lambda: players_named(match) == [seven.person_id])
+    expect(phone.locator("#sc-waiting")).to_have_text("All scores sent")
+    network.cut()
+    phone.get_by_role("button", name="Change").click()
+    name(phone, "Nobody named")
+    assert_named(phone, "Scorer not named")
+    pass_time(phone, 5)
+    assert_says(phone, "1 name waiting to be sent. Keep scoring.")
+    reconnect_and_send(phone, network)
+    assert players_named(match) == [None]
+
+
+def test_a_score_taken_off_before_it_is_sent_takes_its_name(phone, network, match):
+    seven, nine = player(match, 7), player(match, 9)
+    press_plus_offline(phone, network)
+    name(phone, seven.numbered_name)
+    press_plus(phone)
+    name(phone, nine.numbered_name)
+    phone.get_by_role("button", name="Take one off Australia").click()
+    expect(phone.locator("#sc-home-score")).to_have_text("1")
+    # The one before is the latest again, with its own name.
+    assert_named(phone, seven.numbered_name)
+    reconnect_and_send(phone, network)
+    expect(phone.locator("#sc-home-score")).to_have_text("1")
+    first, second, taken_off = match.events.order_by("pk")
+    assert (first.player_id, second.player_id) == (seven.person_id, None)
+    assert taken_off.reverses == second
+
+
+def test_taking_a_score_off_closes_its_question(phone, network):
+    press_plus_offline(phone, network)
+    expect(question(phone)).to_be_visible()
+    phone.get_by_role("button", name="Take one off Australia").click()
+    expect(question(phone)).to_be_hidden()
+    expect(phone.locator(".sc-who").first).to_be_hidden()
+
+
+def test_a_name_for_a_player_who_has_left_the_team_is_refused(phone, network, match):
+    seven = player(match, 7)
+    press_plus_offline(phone, network)
+    name(phone, seven.numbered_name)
+    seven.delete()
+    network.restore()
+    pass_time(phone, 5)
+    assert_says(
+        phone,
+        "Who scored for Australia was not saved: "
+        "This person does not play for that team. The score still counts",
+    )
+    assert_counted(phone, match, 1)
+    assert players_named(match) == [None]
+    assert_named(phone, "Scorer not named")
+
+
+def test_a_team_with_no_players_is_not_asked_about_offline(phone, network, match):
+    match.away_team.people.update(is_player=False)
+    reload_connected(phone)
+    network.cut()
+    phone.get_by_role("button", name="Add one to New Zealand").click()
+    expect(phone.locator("#sc-away-score")).to_have_text("1")
+    expect(phone.get_by_role("button", name="Who scored?")).to_have_count(0)
+    expect(phone.get_by_role("button", name="Skip")).to_have_count(0)
+
+
+def test_a_scorer_who_turned_the_question_off_is_not_asked_offline(phone, network):
+    phone.locator(".sc-ask").click()
+    press_plus_offline(phone, network)
+    expect(question(phone)).to_be_hidden()
+    phone.get_by_role("button", name="Who scored?").click()
+    expect(question(phone)).to_be_visible()
+
+
+def test_the_question_stays_while_its_score_is_sent(phone, network, match):
+    """It is about the same score after as before, and then goes with it."""
+    seven = player(match, 7)
+    press_plus_offline(phone, network)
+    expect(question(phone)).to_be_visible()
+    reconnect_and_send(phone, network)
+    row = phone.locator(".sc-row", has=phone.locator("#sc-home-score"))
+    expect(row).to_have_attribute("data-score", "1")
+    expect(question(phone)).to_be_visible()
+    # Another team's score changes nothing for this one.
+    score_elsewhere(match)
+    expect(phone.locator("#sc-away-score")).to_have_text("1")
+    expect(question(phone)).to_be_visible()
+    # A later score does: an answer must not land on it.
+    score_elsewhere(match, "home")
+    expect(phone.locator("#sc-home-score")).to_have_text("2")
+    expect(question(phone)).to_be_hidden()
+    phone.get_by_role("button", name="Who scored?").first.click()
+    name(phone, seven.numbered_name)
+    wait_for(phone, lambda: seven.person_id in players_named(match))
+    assert players_named(match) == [None, None, seven.person_id]
+
+
+def test_the_overlay_does_not_announce_a_name_that_arrives_late(
+    phone, page, network, match, asgi_live_server
+):
+    page.goto(
+        asgi_live_server.url
+        + reverse("compops:scoreboard-overlay", kwargs=SCORER_NAMES)
+    )
+    seven, nine = player(match, 7), player(match, 9)
+    press_plus(phone)
+    assert_counted(phone, match, 1)
+    expect(phone.locator("#sc-waiting")).to_have_text("All scores sent")
+    network.cut()
+    name(phone, seven.numbered_name)
+    make_late(phone)
+    reconnect_and_send(phone, network)
+    assert players_named(match) == [seven.person_id]
+    expect(page.locator("#sb-home-score")).to_have_text("1")
+    expect(page.locator("#sb-scored")).to_have_count(0)
+    # The next, named in time, is announced, so the overlay was following.
+    press_plus(phone)
+    name(phone, nine.numbered_name)
+    expect(page.locator("#sb-scored")).to_have_count(1)
+    expect(page.locator("#sb-scored")).to_contain_text(nine.person.last_name)
+
+
 # --- when the scorer has to choose -------------------------------------
+
+
+def make_late(page):
+    """Make what waits on the phone a minute older, by the server's clock too."""
+    for press in presses_kept(page):
+        press["at"] -= 60_000
+        page.evaluate(
+            "(press) => localStorage.setItem("
+            "'compops:scorer:press:' + press.id, JSON.stringify(press))",
+            press,
+        )
 
 
 @pytest.fixture
 def changed(phone, network, match):
     """Two scores waited on this phone while another phone scored one."""
     press_plus_offline(phone, network, times=2)
-    # The press is late by the server's clock too.
-    for press in presses_kept(phone):
-        press["at"] -= 60_000
-        phone.evaluate(
-            "(press) => localStorage.setItem("
-            "'compops:scorer:press:' + press.id, JSON.stringify(press))",
-            press,
-        )
+    make_late(phone)
     score_elsewhere(match, "home")
     network.restore()
     pass_time(phone, 5)

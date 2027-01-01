@@ -558,8 +558,13 @@ class KnownTests(PressesFixture):
             known["scores"],
             {
                 "home": [
-                    [ScorerPress.objects.get(pk=early["id"]).event_id, early["id"]],
-                    [by_button.pk, None],
+                    [
+                        ScorerPress.objects.get(pk=early["id"]).event_id,
+                        early["id"],
+                        None,
+                        None,
+                    ],
+                    [by_button.pk, None, None, None],
                 ],
                 "away": [],
             },
@@ -567,6 +572,21 @@ class KnownTests(PressesFixture):
         self.assertEqual(known["event"], self.first.events.latest("pk").pk)
         self.assertCountEqual(
             known["presses"], [item["id"] for item in (early, taken_off, undo)]
+        )
+
+    def test_live_scores_say_who_is_named_though_the_player_has_left_the_team(self):
+        player = factories.TeamAssociationFactory.create(
+            team=self.aus,
+            is_player=True,
+            person__first_name="Jo",
+            person__last_name="Bloggs",
+        ).person
+        event = self.first.record_event(MatchEvent.Kind.SCORE, "home")
+        self.first.name_player(event, player.pk)
+        self.aus.people.all().delete()
+        self.assertEqual(
+            presses.known(self.first)["scores"],
+            {"home": [[event.pk, None, str(player.pk), "Jo Bloggs"]], "away": []},
         )
 
 

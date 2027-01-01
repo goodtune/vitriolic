@@ -26,24 +26,24 @@
 					{% url 'compops:scorer-score' competition=season.competition.slug season=season.slug ground=ground.slug match_pk=match.pk side=side step='up' as up_url %}
 					<form method="post" action="{{ up_url }}" data-press="score" data-side="{{ side }}" data-on:submit="@post('{{ up_url }}', {contentType: 'form'})">{% csrf_token %}<input type="hidden" name="ask" value="1"><button class="sc-btn sc-up" type="submit" aria-label="Add one to {{ team.name }}">+</button></form>
 				</div>
-				{% if team.players and team.latest %}
-					{# Who scored the team's latest score: asked after "+" (the pick signal), or when the scorer opens it. #}
+				{% if team.players %}
+					{# Who scored the team's latest score: asked after "+" (the pick signal), or when the scorer opens it. It is here before there is a score, because the script asks about one that the server does not have yet: then the signal is the side. #}
 					{% with latest=team.latest %}
-						{% url 'compops:scorer-player' competition=season.competition.slug season=season.slug ground=ground.slug match_pk=match.pk event_pk=latest.pk as player_url %}
-						<p class="sc-who" data-who="{{ team.who|default:'' }}">
+						{% if latest %}{% url 'compops:scorer-player' competition=season.competition.slug season=season.slug ground=ground.slug match_pk=match.pk event_pk=latest.pk as player_url %}{% endif %}
+						<p class="sc-who" data-who="{{ team.who|default:'' }}"{% if not latest %} style="display: none"{% endif %}>
 							{% if team.who %}<span class="sc-who-name">{{ team.who }}</span>{% else %}<span class="sc-who-none">Scorer not named</span>{% endif %}
-							<button class="sc-link" type="button" data-on:click="$pick = {{ latest.pk }}">{% if team.who %}Change{% else %}Who scored?{% endif %}</button>
+							<button class="sc-link" type="button" data-pick="{{ side }}"{% if latest %} data-on:click="$pick = {{ latest.pk }}"{% endif %}>{% if team.who %}Change{% else %}Who scored?{% endif %}</button>
 						</p>
-						<div class="sc-pick" id="sc-pick-{{ side }}" role="group" aria-label="Who scored for {{ team.name }}?" style="display: none" data-show="$pick == {{ latest.pk }}">
+						<div class="sc-pick" id="sc-pick-{{ side }}" role="group" aria-label="Who scored for {{ team.name }}?" style="display: none" data-show="$pick == '{{ side }}'{% if latest %} || $pick == {{ latest.pk }}{% endif %}">
 							<p class="sc-pick-q">Who scored for {{ team.name }}?</p>
 							<div class="sc-players">
 								{% for player in team.players %}
-									<form method="post" action="{{ player_url }}" data-press="player" data-side="{{ side }}" data-event="{{ latest.pk }}" data-on:submit="@post('{{ player_url }}', {contentType: 'form'})">{% csrf_token %}<input type="hidden" name="player" value="{{ player.person_id }}"><button class="sc-player{% if player.person_id == latest.player_id %} on{% endif %}" type="submit">{{ player.numbered_name }}</button></form>
+									<form method="post"{% if latest %} action="{{ player_url }}"{% endif %} data-press="player" data-side="{{ side }}"{% if latest %} data-event="{{ latest.pk }}" data-on:submit="@post('{{ player_url }}', {contentType: 'form'})"{% endif %}>{% csrf_token %}<input type="hidden" name="player" value="{{ player.person_id }}"><button class="sc-player{% if player.person_id == latest.player_id %} on{% endif %}" type="submit">{{ player.numbered_name }}</button></form>
 								{% endfor %}
 							</div>
 							<div class="sc-pick-acts">
-								<form method="post" action="{{ player_url }}" data-press="player" data-side="{{ side }}" data-event="{{ latest.pk }}" data-on:submit="@post('{{ player_url }}', {contentType: 'form'})">{% csrf_token %}<input type="hidden" name="player" value=""><button class="sc-link" type="submit">Nobody named</button></form>
-								<button class="sc-link" type="button" data-on:click="$pick = 0">Skip</button>
+								<form method="post"{% if latest %} action="{{ player_url }}"{% endif %} data-press="player" data-side="{{ side }}"{% if latest %} data-event="{{ latest.pk }}" data-on:submit="@post('{{ player_url }}', {contentType: 'form'})"{% endif %}>{% csrf_token %}<input type="hidden" name="player" value=""><button class="sc-link" type="submit">Nobody named</button></form>
+								<button class="sc-link" type="button" data-pick="" data-on:click="$pick = 0">Skip</button>
 							</div>
 						</div>
 					{% endwith %}

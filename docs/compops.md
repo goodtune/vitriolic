@@ -143,7 +143,8 @@ For scorers:
   Scores are sent only while a scorer's page is open; any scorer's page on the same phone sends them, whichever match it shows.
 - Scores are kept in one browser, at one address of the site.
   Clearing the browser's data loses them, and so can private browsing.
-- A player can be named once the score has been sent.
+- Who scored can be named, changed or cleared before the score is sent.
+  If that player has left the team by the time the name arrives, the score still counts and the page says that the name was not saved.
 
 For deployments:
 
@@ -157,6 +158,7 @@ For deployments:
 - A release before this one has no address for these presses.
   After a rollback, a phone holds the ones it has and says so, and sends them once the address is there again; it never sends them by the buttons' own addresses, which could count them twice.
 - A site that replaces `compops/scorer.html` has to take its forms' `data-press` attributes, the `data-` attributes of `#scorer`, `.sc-row` and `.sc-who`, and `#sc-waiting` from this one.
+  To name a score before it is sent, it also has to draw the question (`.sc-who` and `.sc-pick`) for a team that has no score yet, with its `data-pick` and `data-show` attributes.
   Without `data-presses-url` the buttons work as they did before.
 
 What is stored is in `localStorage`, one key for each press, with the keys of the match, the user and the player and a label of the ground and time, and nobody's name.
@@ -251,8 +253,11 @@ The page can show its scorer the current score, and send the batch again with `c
 ### Who scored
 
 After "+" the scorer's page asks who scored, from the scoring team's linked people who are players.
-The score is recorded first, so the question never holds up a press, and the scorer can skip it or keep pressing.
-A score that took more than 30 seconds to send is not asked about, but can still be named.
+The question never holds up a press, and the scorer can skip it or keep pressing.
+The page carries each team's players from the start, so it asks at once, with or without a connection.
+The answer is a press of its own, sent after the score's.
+Only the last answer for a score is sent, and none if the score is taken off first.
+The overlay does not announce a score or a name that took more than 30 seconds to arrive.
 While a score is the team's latest, the scorer can change its player or say that nobody is named.
 An older score is put right in the admin.
 
