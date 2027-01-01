@@ -549,6 +549,10 @@ def test_a_refused_press_is_listed_until_it_is_dismissed(phone, network, match):
     press_plus(phone)
     assert_counted(phone, match, 1)
     expect(phone.locator("#sc-waiting")).to_have_text("All scores sent")
+    # The reply comes before the live update with the score's event, which the
+    # "−" has to name for the server to refuse it once the event is gone.
+    row = phone.locator(".sc-row", has=phone.locator("#sc-home-score"))
+    expect(row).to_have_attribute("data-score", "1")
     network.cut()
     phone.get_by_role("button", name="Take one off Australia").click()
     match.events.all().delete()
