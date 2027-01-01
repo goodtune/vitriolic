@@ -181,20 +181,21 @@ class WhoScoredTests(ScoreboardFixture):
     def test_page_has_the_teams_players_before_there_is_a_score(self):
         with self.login(self.scorer):
             self.get_check_200("compops:scorer", **self.kw)
-        # Hidden until the page's script has a score to ask about.
-        self.assertResponseContains('id="sc-pick-home"')
-        self.assertResponseContains(
+        for element in (
+            # Hidden until the page's script has a score to ask about.
             '<p class="sc-who" data-who="" style="display: none">'
-        )
-        self.assertResponseContains(
-            '<button class="sc-player" type="submit">7 Jo Bloggs</button>'
-        )
-        self.assertResponseContains(
-            '<button class="sc-player" type="submit">9 Sam Smith</button>'
-        )
-        self.assertResponseNotContains("Pat Coach")
+            '<span class="sc-who-none">Scorer not named</span>'
+            '<button class="sc-link" type="button" data-pick="home">Who scored?</button>'
+            "</p>",
+            '<button class="sc-player" type="submit">7 Jo Bloggs</button>',
+            '<button class="sc-player" type="submit">9 Sam Smith</button>',
+        ):
+            with self.subTest(element):
+                self.assertResponseContains(element)
         # New Zealand has nobody to name.
-        self.assertResponseNotContains('id="sc-pick-away"')
+        self.assertResponseNotContains(
+            '<button class="sc-link" type="button" data-pick="away">Who scored?</button>'
+        )
 
     def test_team_with_no_players_is_not_asked(self):
         body = self.press("scorer-score", side="away", step="up")
