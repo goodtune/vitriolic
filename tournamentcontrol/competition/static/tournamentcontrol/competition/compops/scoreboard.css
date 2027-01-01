@@ -90,7 +90,7 @@ body.scorer{overflow:auto}
 .sc-waiting[hidden]{display:none}
 .sc-note{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 10px;border-radius:8px;font-size:15px;line-height:1.3}
 .sc-note p{flex:1 1 100%;margin:0}
-.sc-note a{color:inherit;font-weight:600}
+.sc-note a{color:inherit;font-weight:600;text-decoration:underline}
 .sc-note.ok{padding:0 10px;color:var(--ok)}
 .sc-note.wait{background:var(--warn-bg)}
 .sc-note.ask{background:var(--primary-bg)}
