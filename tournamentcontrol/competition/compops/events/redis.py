@@ -33,12 +33,13 @@ class RedisBackend(Backend):
     def _ring(channel):
         return f"compops:{channel}:recent"
 
-    def publish(self, channel, event):
+    def publish(self, channel, event, keep=True):
         payload = json.dumps(event)
         pipe = self.sync.pipeline()
         pipe.publish(self._channel(channel), payload)
-        pipe.lpush(self._ring(channel), payload)
-        pipe.ltrim(self._ring(channel), 0, int(ACTIVITY_LENGTH) - 1)
+        if keep:
+            pipe.lpush(self._ring(channel), payload)
+            pipe.ltrim(self._ring(channel), 0, int(ACTIVITY_LENGTH) - 1)
         pipe.execute()
 
     async def subscribe(self, channel, idle):

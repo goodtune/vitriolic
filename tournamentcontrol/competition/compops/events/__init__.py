@@ -89,7 +89,11 @@ def channel(season_id, scope=None):
     return name
 
 
-def publish(season_id, type, actor=None, summary="", scope=None, **data):
+def publish(season_id, type, actor=None, summary="", scope=None, keep=True, **data):
+    """
+    Send an event to the season's subscribers once the transaction commits.
+    With ``keep=False`` it is not in the season's recent activity.
+    """
     event = {
         "type": type,
         "season": season_id,
@@ -100,7 +104,12 @@ def publish(season_id, type, actor=None, summary="", scope=None, **data):
     }
     name = channel(season_id, scope)
     logger.debug("compops event %s on %s: %s", type, name, summary)
-    transaction.on_commit(lambda: get_backend().publish(name, event), robust=True)
+    # Said only when it matters, so a project's own backend from before
+    # ``keep`` goes on carrying every other event.
+    options = {} if keep else {"keep": False}
+    transaction.on_commit(
+        lambda: get_backend().publish(name, event, **options), robust=True
+    )
 
 
 def subscribe(season_id, idle, scope=None):

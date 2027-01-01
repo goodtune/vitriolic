@@ -148,6 +148,14 @@ class RedisBackendTests(TestCase):
                 self.backend.publish("season:1", {"type": "x", "match": n})
         self.assertEqual([e["match"] for e in self.backend.recent("season:1")], [2, 1])
 
+    async def test_event_not_kept_is_delivered_and_not_recent(self):
+        feed = self.backend.subscribe("season:1", idle=0.05)
+        async with contextlib.aclosing(feed):
+            await anext(feed)
+            self.backend.publish("season:1", {"type": "x"}, keep=False)
+            event = await asyncio.wait_for(first_event(feed), timeout=2)
+        self.assertEqual((event, self.backend.recent("season:1")), ({"type": "x"}, []))
+
     async def test_pubsub_round_trip(self):
         async def consume():
             async for event in self.backend.subscribe("season:1", idle=0.05):

@@ -638,6 +638,14 @@ class CompOpsSite(Application):
             return self.stream_patches(
                 request, season, day, keep_held=True, changed=changed_stream(event)
             )
+        if kind == "live-score-changed":
+            # The note alone, not its row: a score may be being typed there.
+            try:
+                match = self._day_match(season, day, event.get("match"))
+            except Http404:
+                return []
+            row = self._row_context(request, season, day, match)
+            return [render_fragment(request, "live_note", **row)]
         return []
 
     # --- pages ------------------------------------------------------
@@ -751,7 +759,11 @@ class CompOpsSite(Application):
     # --- results ----------------------------------------------------
 
     def _day_match(self, season, day, match_pk):
-        return get_object_or_404(queries.day_matches(season, day), pk=match_pk)
+        matches = queries.with_live_score(queries.day_matches(season, day))
+        match = get_object_or_404(matches, pk=match_pk)
+        # Read before a form is bound to the match, which changes its scores.
+        match.compops_live = queries.live_score(match)
+        return match
 
     def _row_context(self, request, season, day, match, form=None):
         return {
@@ -761,6 +773,7 @@ class CompOpsSite(Application):
             "form": form,
             "editable": match.result_editable and can_change_match(request.user, match),
             "entered": match.has_result,
+            "live": match.compops_live,
         }
 
     def slot_patches(self, request, season, day, match):
@@ -1560,7 +1573,11 @@ class CompOpsSite(Application):
 
     @staticmethod
     def _announce_score(request, season, ground, match):
-        """Tell every board of the ground, and the match's public page."""
+        """
+        Tell every board of the ground, the match's public page and, for the
+        note on its row, the ops desk: once for a batch of presses. It is not
+        news for the desk's activity.
+        """
         events.publish(
             season.pk,
             "scoreboard-changed",
@@ -1569,6 +1586,7 @@ class CompOpsSite(Application):
             ground=ground and ground.pk,
             match=match.pk,
         )
+        events.publish(season.pk, "live-score-changed", keep=False, match=match.pk)
 
     def _scorer_changed(self, request, season, ground, match, signals=None):
         """Tell every board of the ground, and answer the scorer."""
@@ -1971,6 +1989,9 @@ class CompOpsSite(Application):
 
     def booth_event_fragments(self, request, season, ground, pane, match_pk, event):
         kind = event.get("type")
+        if kind == "live-score-changed":
+            # For the ops desk, and as frequent as the scores: no work here.
+            return []
         context = self.booth_context(request, season, ground)
         fragments = []
         refresh_pane = False

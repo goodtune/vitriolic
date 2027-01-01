@@ -34,7 +34,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
-from tournamentcontrol.competition.compops import scoreboard
+from tournamentcontrol.competition.compops import queries, scoreboard
 from tournamentcontrol.competition.models import MatchEvent, ScorerPress
 
 Kind = ScorerPress.Kind
@@ -378,7 +378,7 @@ def record(match, ground, user, batch):
         changed = (
             not batch.confirmed
             and bool(made)
-            and now - min(made) > scoreboard.LATE
+            and now - min(made) > queries.LATE
             and _changed_elsewhere(match, batch)
         )
         recorded, refused, announce = {}, {}, False

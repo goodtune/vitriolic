@@ -87,7 +87,7 @@ Until a progress score is kept, the board shows the result if the match has one.
 
 Each press of a scorer's button is published on a channel of its own, `season:<id>:scoreboard`.
 The boards of that ground are sent the new score at once.
-The ops desk's activity does not list the presses.
+The day page is told on the season's own channel, for [the line under the match](#the-result-and-the-scorers), with an event that is not kept: the ops desk's activity does not list the presses.
 
 ### The event log
 
@@ -278,6 +278,19 @@ The admin offers nothing: its results page and its statistics page start empty, 
 `MatchResultForm` offers the live score only when asked (`prefill_live_score=True`), and `MatchStatisticFormset` only when given `live_points`.
 
 A match with a result, or with statistics, is never changed by the live score.
+
+A line under the match tells staff when that score may be wrong, because the server cannot know of presses that still wait on a scorer's phone:
+
+- A row with no result gives the live score and when it was last updated, in the season's time, and asks staff to check it with the scorer before they save.
+  The time is when the last press for the match arrived.
+  For presses with no id it is the time of the latest event, and a score kept before the event log has no time.
+- A row with a result says that late scores arrived, and what the scoreboard now says.
+  It does so when a score, or a score taken off, arrived more than 30 seconds after it was made and the live score is not the result.
+  The line goes when the two agree, so it stays if staff decide that the result is right.
+  A forfeit and a washout have no such line.
+
+A scorer's page tells the day page about each batch of presses once, and only that line is sent, so a score being typed in the row is kept.
+The line can therefore be newer than an offer already in the row's inputs; it always names the score as it is now.
 
 ### The public match page
 

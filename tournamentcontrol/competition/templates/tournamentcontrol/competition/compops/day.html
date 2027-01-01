@@ -75,6 +75,11 @@
 		<span class="team away">{{ match.get_away_team_plain }}</span>
 		<span class="acts"><span class="score muted">{% if match.upstream_id %}from {{ match.upstream_backend.name|default:"upstream" }}{% elif match.home_team and match.away_team %}not entered{% else %}awaiting progression{% endif %}</span></span>
 	{% endif %}
+	{% comment %}
+	Always here, if empty, for a push to fill. Each batch of a scorer's presses
+	sends it alone, so a score being typed and a held row stay as they are.
+	{% endcomment %}
+	{% with live=match.compops_live %}{% partialdef live_note inline %}<div id="live-{{ match.pk }}" class="live{% if live.late %} late{% endif %}">{% if live.late %}Late scores arrived. The scoreboard now says {{ live.home }}–{{ live.away }}.{% elif live and editable %}The scoreboard says {{ live.home }}–{{ live.away }}{% if live.updated_at %}, last updated at {{ live.updated_at|date:"H:i" }}{% if live.updated_at|date:"Ymd" != match.date|date:"Ymd" %} on {{ live.updated_at|date:"j F" }}{% endif %}{% endif %}. Check the score with the scorer before saving.{% endif %}</div>{% endpartialdef %}{% endwith %}
 </div>
 {% endpartialdef %}{% endwith %}
 		{% endfor %}

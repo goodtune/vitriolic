@@ -51,10 +51,6 @@ BOARD_ID = re.compile(r'^<div id="([^"]+)"')
 #: How long a finished match stays on the board before the next one takes it.
 HOLD = datetime.timedelta(minutes=2)
 
-#: A press that takes longer than this to arrive is late: the overlay does not
-#: announce it, and it is not counted unasked over a score kept elsewhere.
-LATE = datetime.timedelta(seconds=30)
-
 
 @dataclasses.dataclass(frozen=True)
 class Moment:
@@ -306,10 +302,10 @@ def scored(match, clock):
 
     The scorer is named after the score is recorded, so this changes when a
     name is given, which is when the overlay shows it. A score is passed over
-    if it, or the name last given to it, arrived ``LATE``: it is old news.
+    if it, or the name last given to it, arrived ``queries.LATE``: it is old news.
     """
     late = Case(
-        When(received_at__gt=F("made_at") + LATE, then=True),
+        When(received_at__gt=F("made_at") + queries.LATE, then=True),
         default=False,
         output_field=BooleanField(),
     )
@@ -323,7 +319,8 @@ def scored(match, clock):
         .exclude(
             Exists(
                 presses.filter(
-                    kind=ScorerPress.Kind.SCORE, received_at__gt=F("made_at") + LATE
+                    kind=ScorerPress.Kind.SCORE,
+                    received_at__gt=F("made_at") + queries.LATE,
                 )
             )
         )

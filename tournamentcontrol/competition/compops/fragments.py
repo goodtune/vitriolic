@@ -11,6 +11,7 @@ PAGES = {
             "slot",
             "slot_header",
             "match_row",
+            "live_note",
             "results_count",
             "scorers",
             "scorers_count",

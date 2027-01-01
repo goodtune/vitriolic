@@ -3,6 +3,7 @@
 import datetime
 import re
 import threading
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
@@ -1099,6 +1100,86 @@ def test_scorer_says_who_scored_and_the_score_shows_it(
         "score",
         "home",
         seven.person_id,
+    )
+
+
+def test_results_say_when_the_score_was_updated_and_that_late_scores_arrived(
+    browser,
+    login,
+    compops_page,
+    asgi_live_server,
+    tournament,
+    django_user_model,
+    screenshot_dir,
+):
+    """
+    A scorer's presses reach the results as they arrive, in a line under the
+    match, and leave alone a score being typed there and the saved result.
+    """
+    base, season = asgi_live_server.url, tournament["season"]
+    match, scored = tournament["match"], tournament["scored"]
+    compops_page.goto(base + tournament["day_path"])
+    wait_for_snapshot(compops_page, season)
+    # A slot whose results are all in is folded.
+    compops_page.locator(f"#slot-{scored.time:%H%M}-h").click()
+    typed = compops_page.locator(f'#match-{match.pk} input[name="away_team_score"]')
+    typed.fill("7")
+    note = compops_page.locator(f"#live-{match.pk}")
+    late = compops_page.locator(f"#live-{scored.pk}")
+    with scorer_phone(browser, login, base, season, django_user_model) as scoring:
+        scoring.get_by_role("button", name="Add one to Australia").click()
+        expect(note).to_have_text(
+            re.compile(
+                r"^The scoreboard says 1–0, last updated at \d\d:\d\d\. "
+                r"Check the score with the scorer before saving\.$"
+            )
+        )
+        expect(typed).to_have_value("7")
+        expect(late).to_be_hidden()
+
+        # The other match's scorer was offline and sends ten minutes late.
+        url = base + reverse(
+            "compops:scorer-presses",
+            kwargs={
+                "competition": "pacific-cup",
+                "season": "pc26",
+                "match_pk": scored.pk,
+            },
+        )
+        made = timezone.now() - datetime.timedelta(minutes=10)
+        scoring.request.post(
+            url,
+            headers={"X-CSRFToken": scoring.request.get(url).json()["token"]},
+            data={
+                "device": "phone-2",
+                "presses": [
+                    {
+                        "id": str(uuid.uuid4()),
+                        "kind": "score",
+                        "at": int(made.timestamp() * 1000),
+                        "side": side,
+                    }
+                    for side in ("home", "home", "away")
+                ],
+            },
+        )
+    expect(late).to_have_text("Late scores arrived. The scoreboard now says 2–1.")
+    expect(compops_page.locator(f"#match-{scored.pk} .score")).to_have_text("1 – 0")
+    # The next load of the page offers the live score as the result.
+    compops_page.reload()
+    wait_for_snapshot(compops_page, season)
+    compops_page.locator(f"#slot-{scored.time:%H%M}-h").click()
+    expect(compops_page.locator(f"#match-{match.pk} .pill")).to_have_text(
+        "From the scoreboard"
+    )
+    expect(late).to_be_visible()
+    compops_page.screenshot(
+        path=str(screenshot_dir / "compops_results_live_score.png"), full_page=True
+    )
+    compops_page.set_viewport_size({"width": 390, "height": 844})
+    compops_page.screenshot(
+        path=str(screenshot_dir / "compops_results_live_score_phone.png"),
+        full_page=True,
     )
 
 

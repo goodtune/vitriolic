@@ -19,10 +19,10 @@ class Backend(abc.ABC):
     """
 
     @abc.abstractmethod
-    def publish(self, channel, event):
+    def publish(self, channel, event, keep=True):
         """
         Deliver ``event`` (a JSON-serialisable dict) to every subscriber of
-        ``channel`` and remember it for ``recent``.
+        ``channel`` and, unless ``keep`` is false, remember it for ``recent``.
         """
 
     @abc.abstractmethod
