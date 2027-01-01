@@ -8,6 +8,7 @@ import logging
 from contextlib import aclosing
 
 from asgiref.sync import sync_to_async
+from datastar_py.consts import ElementPatchMode
 from datastar_py.django import (
     DatastarResponse,
     ServerSentEventGenerator as SSE,
@@ -24,6 +25,7 @@ from tournamentcontrol.competition.compops.default_settings import (
     EVENTS_KEEPALIVE,
     SCOREBOARD_SYNC,
 )
+from tournamentcontrol.competition.compops.fragments import Replacement
 from tournamentcontrol.competition.compops.permissions import (
     can_commentate,
     can_score,
@@ -128,7 +130,9 @@ async def stream(season_id, feed, snapshot, on_event, pulse=None, every=0.0):
                         logger.exception("compops push failed for season %s", season_id)
                         continue
                     for html in fragments:
-                        yield SSE.patch_elements(html)
+                        whole = isinstance(html, Replacement)
+                        mode = ElementPatchMode.REPLACE if whole else None
+                        yield SSE.patch_elements(html, mode=mode)
                 if pulse is not None and clock() - pulsed >= every:
                     pulsed = clock()
                     yield pulse()

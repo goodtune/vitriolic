@@ -56,6 +56,7 @@ from tournamentcontrol.competition.compops.default_settings import (
     SCORER_PAPER_MINUTES,
 )
 from tournamentcontrol.competition.compops.fragments import (
+    Replacement,
     render_counts,
     render_fragment,
 )
@@ -640,12 +641,13 @@ class CompOpsSite(Application):
             )
         if kind == "live-score-changed":
             # The note alone, not its row: a score may be being typed there.
+            # It replaces the old one, as a morph would not reach a held row.
             try:
                 match = self._day_match(season, day, event.get("match"))
             except Http404:
                 return []
             row = self._row_context(request, season, day, match)
-            return [render_fragment(request, "live_note", **row)]
+            return [Replacement(render_fragment(request, "live_note", **row))]
         return []
 
     # --- pages ------------------------------------------------------

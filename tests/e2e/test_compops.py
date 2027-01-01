@@ -1103,6 +1103,32 @@ def test_scorer_says_who_scored_and_the_score_shows_it(
     )
 
 
+def send_late(scoring, base, match, *sides):
+    """Send ``match`` a score for each side, as a phone ten minutes offline does."""
+    url = base + reverse(
+        "compops:scorer-presses",
+        kwargs={"competition": "pacific-cup", "season": "pc26", "match_pk": match.pk},
+    )
+    made = timezone.now() - datetime.timedelta(minutes=10)
+    response = scoring.request.post(
+        url,
+        headers={"X-CSRFToken": scoring.request.get(url).json()["token"]},
+        data={
+            "device": "phone-2",
+            "presses": [
+                {
+                    "id": str(uuid.uuid4()),
+                    "kind": "score",
+                    "at": int(made.timestamp() * 1000),
+                    "side": side,
+                }
+                for side in sides
+            ],
+        },
+    )
+    assert len(response.json()["recorded"]) == len(sides)
+
+
 def test_results_say_when_the_score_was_updated_and_that_late_scores_arrived(
     browser,
     login,
@@ -1137,32 +1163,7 @@ def test_results_say_when_the_score_was_updated_and_that_late_scores_arrived(
         expect(typed).to_have_value("7")
         expect(late).to_be_hidden()
 
-        # The other match's scorer was offline and sends ten minutes late.
-        url = base + reverse(
-            "compops:scorer-presses",
-            kwargs={
-                "competition": "pacific-cup",
-                "season": "pc26",
-                "match_pk": scored.pk,
-            },
-        )
-        made = timezone.now() - datetime.timedelta(minutes=10)
-        scoring.request.post(
-            url,
-            headers={"X-CSRFToken": scoring.request.get(url).json()["token"]},
-            data={
-                "device": "phone-2",
-                "presses": [
-                    {
-                        "id": str(uuid.uuid4()),
-                        "kind": "score",
-                        "at": int(made.timestamp() * 1000),
-                        "side": side,
-                    }
-                    for side in ("home", "home", "away")
-                ],
-            },
-        )
+        send_late(scoring, base, scored, "home", "home", "away")
     expect(late).to_have_text("Late scores arrived. The scoreboard now says 2–1.")
     expect(compops_page.locator(f"#match-{scored.pk} .score")).to_have_text("1 – 0")
     # The next load of the page offers the live score as the result.
@@ -1181,6 +1182,43 @@ def test_results_say_when_the_score_was_updated_and_that_late_scores_arrived(
         path=str(screenshot_dir / "compops_results_live_score_phone.png"),
         full_page=True,
     )
+
+
+def test_scores_reach_the_rows_being_worked_on_and_leave_the_work_alone(
+    browser, login, compops_page, asgi_live_server, tournament, django_user_model
+):
+    """
+    A refused save and an open Edit hold their rows against the page's live
+    updates, but staff are about to save there: the line about the live score
+    is still kept up to date, twice over, and what they typed is kept.
+    """
+    base, season = asgi_live_server.url, tournament["season"]
+    match, scored = tournament["match"], tournament["scored"]
+    compops_page.goto(base + tournament["day_path"])
+    wait_for_snapshot(compops_page, season)
+    refused = compops_page.locator(f"#match-{match.pk}")
+    refused.locator('input[name="home_team_score"]').fill("3")
+    refused.locator('button[type="submit"]').click()
+    error = refused.locator(".errorlist li")
+    expect(error).to_have_text("Both scores are required.")
+    # A slot whose results are all in is folded.
+    compops_page.locator(f"#slot-{scored.time:%H%M}-h").click()
+    editing = compops_page.locator(f"#match-{scored.pk}")
+    editing.locator("a", has_text="Edit").click()
+    editing.locator('input[name="home_team_score"]').fill("5")
+    note, late = refused.locator(".live"), editing.locator(".live")
+    with scorer_phone(browser, login, base, season, django_user_model) as scoring:
+        for score in (1, 2):
+            scoring.get_by_role("button", name="Add one to Australia").click()
+            expect(note).to_contain_text(f"The scoreboard says {score}–0, last updated")
+            send_late(scoring, base, scored, "away")
+            expect(late).to_have_text(
+                f"Late scores arrived. The scoreboard now says 0–{score}."
+            )
+    expect(error).to_have_text("Both scores are required.")
+    expect(refused.locator('input[name="home_team_score"]')).to_have_value("3")
+    expect(editing.locator('input[name="home_team_score"]')).to_have_value("5")
+    expect(editing.locator("a", has_text="✕")).to_be_visible()
 
 
 def test_turning_the_question_off_lasts_through_a_reload(
