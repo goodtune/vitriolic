@@ -20,6 +20,8 @@ import logging
 import re
 
 from django.db import transaction
+from django.db.models import BooleanField, Case, Exists, F, OuterRef, Subquery, When
+from django.db.models.functions import Coalesce
 from django.http import Http404
 from django.template import Context, Engine, TemplateDoesNotExist, TemplateSyntaxError
 from django.templatetags.static import static
@@ -35,7 +37,7 @@ from tournamentcontrol.competition.compops.default_settings import (
     OVERLAY_SCORED_SECONDS,
     SCOREBOARD_BACKGROUND,
 )
-from tournamentcontrol.competition.models import Match, MatchEvent
+from tournamentcontrol.competition.models import Match, MatchEvent, ScorerPress
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +50,10 @@ BOARD_ID = re.compile(r'^<div id="([^"]+)"')
 
 #: How long a finished match stays on the board before the next one takes it.
 HOLD = datetime.timedelta(minutes=2)
+
+#: A press that takes longer than this to arrive is late: the overlay does not
+#: announce it, and it is not counted unasked over a score kept elsewhere.
+LATE = datetime.timedelta(seconds=30)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -299,11 +305,37 @@ def scored(match, clock):
     the match names its scorer.
 
     The scorer is named after the score is recorded, so this changes when a
-    name is given, which is when the overlay shows it.
+    name is given, which is when the overlay shows it. A score is passed over
+    if it, or the name last given to it, arrived ``LATE``: it is old news.
     """
+    late = Case(
+        When(received_at__gt=F("made_at") + LATE, then=True),
+        default=False,
+        output_field=BooleanField(),
+    )
+    presses = ScorerPress.objects.filter(
+        event=OuterRef("pk"), outcome=ScorerPress.Outcome.RECORDED
+    )
+    named = presses.filter(kind=ScorerPress.Kind.PLAYER)
     event = (
         match.events.live()
         .filter(kind=MatchEvent.Kind.SCORE, player__isnull=False)
+        .exclude(
+            Exists(
+                presses.filter(
+                    kind=ScorerPress.Kind.SCORE, received_at__gt=F("made_at") + LATE
+                )
+            )
+        )
+        .annotate(
+            named_late=Coalesce(
+                Subquery(
+                    named.order_by("-received_at", "-made_at").values(late=late)[:1]
+                ),
+                False,
+            )
+        )
+        .filter(named_late=False)
         .select_related("player")
         .order_by("-recorded_at", "-pk")
         .first()

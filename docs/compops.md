@@ -117,6 +117,90 @@ Nothing in the log saves the match, so the log never moves a ladder.
 A match is in progress (`Match.in_progress`, `Match.objects.in_progress()`) when it is not a bye, has no result and has started: it has a start event, a live score or a clock started by hand.
 A venue whose clocks start on time records no start event, so a match there is in progress from its first score.
 
+### Presses sent by a script
+
+A scorer's page can keep its presses and send them when it has a connection, to `compops:scorer-presses` (`<competition>/<season>/match/<match>/presses/`).
+The page's own buttons do not use this address yet; they post each press to an address of its own, with no id, and those presses are counted as they arrive.
+
+Each press has an id that the browser makes, a UUID, and is kept as one row of `ScorerPress` (`competition_scorerpress`).
+
+| Column | What it holds |
+| --- | --- |
+| `id` | the press's id, unique across every match |
+| `match`, `user` | the match it is for and who sent it |
+| `device` | a random id that the browser keeps: up to 64 letters, digits, `-` and `_` |
+| `kind` | `score`, `undo` (a score taken off), `start` (the clock) or `player` (who scored) |
+| `made_at`, `received_at` | when the button was pressed, and when the press reached the server |
+| `outcome` | `recorded`, `unchanged` (what it asks for was so already) or `refused` |
+| `refusal` | why it was refused |
+| `event` | the event it made, if any; for `player`, the score that was named |
+
+No link of the table has a database constraint, so that a process on the release before it can still delete a match, an event or a user.
+Such a delete leaves the row behind, with a link to nothing.
+
+A `GET` answers with what the page needs before it sends anything:
+
+```json
+{"user": 7, "token": "<form token>", "score": {"home": 3, "away": 2, "event": 41}}
+```
+
+`event` is the match's last event, or `null`.
+A `POST` sends a batch as JSON, with the form token in the `X-CSRFToken` header:
+
+```json
+{
+  "device": "k3J9x",
+  "last_event": 41,
+  "confirmed": false,
+  "presses": [
+    {"id": "<uuid 1>", "kind": "start", "at": 1791450000000},
+    {"id": "<uuid 2>", "kind": "score", "at": 1791450060000, "side": "home"},
+    {"id": "<uuid 3>", "kind": "player", "at": 1791450065000, "press": "<uuid 2>", "player": "<person>"},
+    {"id": "<uuid 4>", "kind": "undo", "at": 1791450070000, "press": "<uuid 2>"}
+  ]
+}
+```
+
+Presses are listed oldest first, and `at` is in milliseconds since 1970, by the server's clock.
+`undo` and `player` name their score by `press`, the press that made it, or by `event`, its event.
+A `player` of `null` says that nobody is named.
+An `undo` with only a `side` takes one off a score that was kept before the event log; it is refused if the score has an event to name.
+
+The answer says what became of each press:
+
+```json
+{
+  "recorded": ["<uuid 1>", "<uuid 2>"],
+  "refused": [{"id": "<uuid 3>", "code": "not-a-player", "reason": "This person does not play for that team."}],
+  "changed": false,
+  "score": {"home": 4, "away": 2, "event": 43}
+}
+```
+
+- `recorded` lists the presses the page can forget, those that changed nothing among them.
+  A press that is in neither list has not been recorded.
+- An id seen before gets the same answer and changes nothing.
+  An id used for another match, or by another user, is refused.
+- A batch is one transaction under the match's lock, and the boards are told once.
+  A refused press does not stop the others.
+- An event has the time its press was made, never in the future nor before the match's day, and its period and seconds left are worked out from that time.
+- A clock started late runs from when the button was pressed.
+  A running clock keeps its start.
+- A match that has moved to another ground, or has a result, still takes presses.
+  Its result does not change.
+
+If the oldest new press is more than 30 seconds old and another device or the admin has recorded a score, a correction or a dismissal since `last_event`, nothing new is recorded and `changed` is `true`.
+The page can show its scorer the current score, and send the batch again with `confirmed` set to `true`.
+
+| Status | Meaning |
+| --- | --- |
+| 200 | the batch was read; the answer says what became of each press |
+| 400 | the body is not a batch |
+| 401 | signed out; never a redirect to the sign-in page |
+| 403 with a JSON body | the user may not keep the season's score; `reason` says so |
+| 403 with any other body | the form token was refused; get a fresh one |
+| 404 | no such match in the season |
+
 ### Who scored
 
 After "+" the scorer's page asks who scored, from the scoring team's linked people who are players.
@@ -292,6 +376,7 @@ After `COMPOPS_OVERLAY_SCORED_SECONDS` (8 unless changed) it sweeps off again, a
 How far into the match is counted from where the clock was: a score with 4:31 left of the first of two 20-minute halves was scored at 15:29.
 
 A score whose scorer is never named is not shown, and neither is the scorer of a score that a correction took off.
+A score is also passed over if it, or the name last given to it, reached the server more than 30 seconds after the button was pressed (see [Presses sent by a script](#presses-sent-by-a-script)).
 A page that opens shows nothing it has already missed: only a scorer named while it is open is swept across the bar.
 
 The board carries the latest score that names its scorer in `#sb-scored`, which is hidden.
@@ -464,6 +549,7 @@ To turn a check off, put its id in `SILENCED_SYSTEM_CHECKS`.
 | Watch the booth: the lamp, the strip, the runsheet and the panes | login and `competition.commentate_season` (or `competition.stream_season`) on the season; staff status is not needed |
 | See a ground's scoreboard or its overlay | nothing; anyone with the address may |
 | Keep a scoreboard: change the score, start the clock, start a venue's clocks together | login and `competition.score_season` on the season; staff status is not needed |
+| Send a match's presses in a batch (`compops:scorer-presses`) | login and `competition.score_season` on the season; staff status is not needed |
 | Say who scored the team's latest score, from the scorer's page | login and `competition.score_season` on the season; staff status is not needed |
 | See a match's live score and events on the public match page, and its stream | nothing; anyone may, for a public match only |
 | Add an event to a match, or correct one, in the admin | `is_staff` and `competition.add_matchevent` |

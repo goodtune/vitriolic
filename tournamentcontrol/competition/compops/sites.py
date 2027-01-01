@@ -19,16 +19,29 @@ from django.conf import settings
 from django.contrib.auth.views import redirect_to_login
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.db import transaction
-from django.http import Http404, HttpResponse, HttpResponseBadRequest
+from django.http import (
+    Http404,
+    HttpResponse,
+    HttpResponseBadRequest,
+    HttpResponseNotAllowed,
+    JsonResponse,
+)
+from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404, redirect
 from django.template.loader import render_to_string
 from django.urls import include, path, re_path, reverse
 from django.utils import timezone
+from django.utils.translation import gettext
 
-from touchtechnology.common.decorators import login_required_m, require_POST_m
+from touchtechnology.common.decorators import (
+    login_required_m,
+    never_cache_m,
+    require_POST_m,
+)
 from touchtechnology.common.sites import Application
 from tournamentcontrol.competition.compops import (
     events,
+    presses,
     queries,
     receivers,
     scoreboard,
@@ -197,6 +210,40 @@ def scorer_required(view):
     return wrapper
 
 
+def scorer_api(view):
+    """
+    ``season_view`` for a script that reads JSON: 401 when signed out, never
+    a redirect to a page that would answer 200, and a 403 that gives its
+    reason, which the one for a stale form token does not.
+    """
+
+    @wraps(view)
+    def wrapper(self, request, season, day, **kwargs):
+        if not can_score(request.user, season):
+            return JsonResponse(
+                {
+                    "error": "not-allowed",
+                    "reason": gettext("You may not keep the score of this season."),
+                },
+                status=403,
+            )
+        return view(self, request, season, **kwargs)
+
+    resolved = season_view(wrapper)
+
+    @wraps(view)
+    def signed_in(self, request, *args, **kwargs):
+        if request.method not in ("GET", "POST"):
+            return HttpResponseNotAllowed(["GET", "POST"])
+        if not request.user.is_authenticated:
+            return JsonResponse(
+                {"error": "signed-out", "reason": gettext("Sign in again.")}, status=401
+            )
+        return resolved(self, request, *args, **kwargs)
+
+    return signed_in
+
+
 def booth_required(view):
     """
     Login plus ``commentate_season`` or ``stream_season`` on the season; the
@@ -317,6 +364,11 @@ class CompOpsSite(Application):
                 "match/<int:match_pk>/live/",
                 sse.match_events(self),
                 name="match-live",
+            ),
+            path(
+                "match/<int:match_pk>/presses/",
+                self.scorer_presses,
+                name="scorer-presses",
             ),
         ]
 
@@ -1485,16 +1537,21 @@ class CompOpsSite(Application):
         context = self.scorer_context(request, season, ground)
         return self.render(request, self.template_path("scorer.html"), context)
 
-    def _scorer_changed(self, request, season, ground, match, signals=None):
-        """Tell every board of the ground, and answer the scorer."""
+    @staticmethod
+    def _announce_score(request, season, ground, match):
+        """Tell every board of the ground, and the match's public page."""
         events.publish(
             season.pk,
             "scoreboard-changed",
             actor=request.user.get_username(),
             scope=scoreboard.SCOPE,
-            ground=ground.pk,
+            ground=ground and ground.pk,
             match=match.pk,
         )
+
+    def _scorer_changed(self, request, season, ground, match, signals=None):
+        """Tell every board of the ground, and answer the scorer."""
+        self._announce_score(request, season, ground, match)
         return patches(
             request,
             lambda: self.scoreboard_fragments(request, season, ground, "scorer"),
@@ -1565,6 +1622,44 @@ class CompOpsSite(Application):
             [(match, scoreboard.clock_for(match, ground))], request.user
         )
         return self._scorer_changed(request, season, ground, match)
+
+    @never_cache_m
+    @scorer_api
+    def scorer_presses(self, request, season, match_pk, **kwargs):
+        """
+        The presses a scorer's page has kept, sent in a batch (POST), or what
+        the page needs before it sends them (GET): who is signed in, a fresh
+        form token and the score. See ``presses`` for what a batch holds.
+
+        A match is found by its season alone, because a press may arrive once
+        the match has been moved to another ground, or has a result.
+        """
+        match = get_object_or_404(queries.season_matches(season), pk=match_pk)
+        if request.method == "GET":
+            return JsonResponse(
+                {
+                    "user": request.user.pk,
+                    "token": get_token(request),
+                    "score": presses.current_score(match),
+                }
+            )
+        try:
+            batch = presses.read(request.body)
+        except ValidationError as exc:
+            return JsonResponse(
+                {"error": "bad-batch", "reason": exc.messages[0]}, status=400
+            )
+        # A match may be at a venue with no ground named, or nowhere yet.
+        ground = (
+            Ground.objects.select_related("venue__season")
+            .filter(pk=match.play_at_id)
+            .first()
+        )
+        with transaction.atomic():
+            answer, changed = presses.record(match, ground, request.user, batch)
+            if changed:
+                self._announce_score(request, season, ground, match)
+        return JsonResponse(answer)
 
     # --- the public match page ---------------------------------------
 

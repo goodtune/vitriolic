@@ -3553,12 +3553,21 @@ class Match(
         )
 
     def record_event(
-        self, kind, side="", recorded_by=None, moment=None, player=None, points=None
+        self,
+        kind,
+        side="",
+        recorded_by=None,
+        moment=None,
+        player=None,
+        points=None,
+        recorded_at=None,
     ):
         """
         Record ``kind`` of event for ``side``: a score adds its ``points`` (one
         unless given) to that side's progress score. ``moment`` is where the
         scoreboard clock was (``Clock.at``), if the match has a clock.
+        ``recorded_at`` is when it happened, for a press that arrives late;
+        now, unless given.
         """
         if points is None:
             points = 1 if kind == MatchEvent.Kind.SCORE else 0
@@ -3571,13 +3580,14 @@ class Match(
                 points=points,
                 player=player,
                 recorded_by=recorded_by,
+                recorded_at=recorded_at or timezone.now(),
                 **MatchEvent.clock_fields(moment),
             )
             if points:
                 self._add_progress(side, points)
         return event
 
-    def reverse_event(self, event, recorded_by=None, moment=None):
+    def reverse_event(self, event, recorded_by=None, moment=None, recorded_at=None):
         """
         Record a correction that reverses ``event``, and take its points off
         the progress score. ``event`` is left as it was. An event that is not
@@ -3585,9 +3595,9 @@ class Match(
         """
         with transaction.atomic():
             self._lock()
-            return self._reverse(event, recorded_by, moment)
+            return self._reverse(event, recorded_by, moment, recorded_at)
 
-    def _reverse(self, event, recorded_by, moment):
+    def _reverse(self, event, recorded_by, moment, recorded_at=None):
         # Asked under the match's lock, so of two corrections at once the
         # second is told, and does not reach the constraint on ``reverses``.
         if not self.events.live().filter(pk=event.pk).exists():
@@ -3598,6 +3608,7 @@ class Match(
             side=event.side,
             reverses=event,
             recorded_by=recorded_by,
+            recorded_at=recorded_at or timezone.now(),
             **MatchEvent.clock_fields(moment),
         )
         if event.points:
@@ -4372,6 +4383,75 @@ class MatchEvent(AdminUrlMixin, models.Model):
         if moment is None or moment.kind != "period":
             return {"period": None, "remaining": None}
         return {"period": moment.period, "remaining": moment.remaining}
+
+
+class ScorerPress(models.Model):
+    """
+    A press of a button on a scorer's page, by the id the browser gave it.
+    The page keeps each press until the server confirms its id, and may send
+    it again, so a press is acted on once and its answer kept here (see
+    ``compops.presses``).
+
+    No link has a database constraint. A process on the release before this
+    table does not know of it, and could otherwise not delete a match, its
+    events or a user that a press names while a deploy or a rollback has the
+    two running together. Such a delete leaves a link to nothing behind.
+    """
+
+    class Kind(models.TextChoices):
+        SCORE = "score", _("Score")
+        UNDO = "undo", _("Score taken off")
+        START = "start", _("Clock start")
+        PLAYER = "player", _("Player named")
+
+    class Outcome(models.TextChoices):
+        RECORDED = "recorded", _("Recorded")
+        #: What it asks for was so already: a clock running, a score taken off.
+        UNCHANGED = "unchanged", _("Nothing to change")
+        REFUSED = "refused", _("Refused")
+
+    class Refusal(models.TextChoices):
+        """Why a press was refused, in the words the scorer reads."""
+
+        INVALID = "invalid", _("This press could not be read.")
+        ID_USED = "id-used", _("This press was sent by someone else or elsewhere.")
+        UNKNOWN_SCORE = "unknown-score", _("There is no such score in this match.")
+        UNNAMED_SCORE = "unnamed-score", _("This press does not say which score.")
+        NOT_LATEST = "not-latest", _("This is no longer the team's latest score.")
+        NOT_A_PLAYER = "not-a-player", _("This person does not play for that team.")
+
+    id = models.UUIDField(primary_key=True, editable=False)
+    match = ForeignKey(Match, related_name="+", on_delete=CASCADE, db_constraint=False)
+    user = ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        related_name="+",
+        on_delete=SET_NULL,
+        db_constraint=False,
+    )
+    #: The browser it was made in: a random id that the browser keeps.
+    device = models.CharField(max_length=64)
+    kind = models.CharField(max_length=10, choices=Kind.choices)
+    made_at = DateTimeField()
+    received_at = DateTimeField()
+    outcome = models.CharField(max_length=10, choices=Outcome.choices)
+    refusal = models.CharField(max_length=20, choices=Refusal.choices, blank=True)
+    #: The event it made; for a player named, the score that was named.
+    event = ForeignKey(
+        MatchEvent,
+        null=True,
+        related_name="+",
+        on_delete=SET_NULL,
+        db_constraint=False,
+    )
+
+    class Meta:
+        ordering = ("received_at", "made_at", "pk")
+        verbose_name = _("scorer press")
+        verbose_name_plural = _("scorer presses")
+
+    def __str__(self):
+        return f"{self.get_kind_display()} · {self.get_outcome_display()}"
 
 
 class MatchStatisticBase(models.Model):
