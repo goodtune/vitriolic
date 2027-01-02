@@ -415,6 +415,7 @@ class HeldRowTests(ResultsFixture):
             f'<span class="team away">{done.away_team.title}</span>'
             f'<span class="acts"><a class="btn sm" href="{edit}" '
             f"data-on:click__prevent=\"@get('{edit}')\">Edit</a></span>"
+            f'<div id="live-{done.pk}" class="live"></div>'
             "</div>"
         )
 

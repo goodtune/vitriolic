@@ -11,6 +11,7 @@ PAGES = {
             "slot",
             "slot_header",
             "match_row",
+            "live_note",
             "results_count",
             "scorers",
             "scorers_count",
@@ -42,6 +43,14 @@ PAGES = {
     "overlay": "overlay",
     "scorer": "scorer",
 }
+
+
+class Replacement(str):
+    """
+    A fragment that an event stream sends to replace its element whole. Every
+    other fragment is morphed in, and Datastar passes over a morph of anything
+    inside an element held with ``data-ignore-morph``.
+    """
 
 
 def render_fragment(request, name, **context):

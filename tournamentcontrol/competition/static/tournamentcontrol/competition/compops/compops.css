@@ -115,6 +115,9 @@ form{margin:0}
 .row .acts{display:flex;align-items:center;justify-content:flex-end;gap:8px}
 .row.readonly .team,.row.readonly .score{color:var(--muted)}
 .row > .errorlist{grid-column:2 / 5;text-align:center;padding:4px 0 0}
+.row > .live{grid-column:2 / 5;justify-self:center;text-align:center;padding-top:4px;font-size:12px;color:var(--muted)}
+.row > .live:empty{display:none}
+.row > .live.late{margin-top:6px;padding:4px 8px;background:var(--warn-bg);color:#7a4c08;border-radius:var(--r)}
 input.sc{width:48px;height:var(--h);text-align:center;border:1px solid var(--line-strong);border-radius:var(--r);box-shadow:inset 0 1px 2px rgba(16,20,26,.08);font:700 20px/1 var(--display);background:var(--panel);-moz-appearance:textfield}
 input.sc::-webkit-inner-spin-button,input.sc::-webkit-outer-spin-button,input.st-num::-webkit-inner-spin-button,input.st-num::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 input.sc:focus{outline:none;border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-bg)}

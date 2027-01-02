@@ -261,6 +261,29 @@ class CompOpsEventsTests(SseFixture, TestCase):
         finally:
             await reader.close()
 
+    async def test_a_live_score_replaces_the_note_so_it_reaches_a_held_row(self):
+        # A morph of anything inside a held row is passed over by Datastar.
+        reader, _ = await self.connect()
+        try:
+            await self.publish(
+                self.season.pk, "live-score-changed", keep=False, match=self.match.pk
+            )
+            pushed = await reader.until(f'id="live-{self.match.pk}"')
+            self.assertEqual(
+                [chunk.splitlines() for chunk in pushed],
+                [
+                    [
+                        "event: datastar-patch-elements",
+                        "data: mode replace",
+                        f'data: elements <div id="live-{self.match.pk}" '
+                        'class="live"></div>',
+                        "",
+                    ]
+                ],
+            )
+        finally:
+            await reader.close()
+
     async def test_the_snapshot_passes_over_the_rows_a_person_holds(self):
         # Datastar's morph leaves a row alone only when the page's row and the
         # snapshot's both carry data-ignore-morph, so the snapshot marks every

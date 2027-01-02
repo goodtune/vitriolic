@@ -17,11 +17,12 @@ class MemoryBackend(Backend):
         self._subscribers = collections.defaultdict(set)
         self._recent = collections.defaultdict(collections.deque)
 
-    def publish(self, channel, event):
-        ring = self._recent[channel]
-        ring.appendleft(event)
-        while len(ring) > int(ACTIVITY_LENGTH):
-            ring.pop()
+    def publish(self, channel, event, keep=True):
+        if keep:
+            ring = self._recent[channel]
+            ring.appendleft(event)
+            while len(ring) > int(ACTIVITY_LENGTH):
+                ring.pop()
         for key in list(self._subscribers[channel]):
             loop, queue = key
             try:

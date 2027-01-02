@@ -27,13 +27,15 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Coalesce, Greatest
 from django.utils import timezone
 
 from tournamentcontrol.competition.models import (
     Ground,
     LiveStreamEvent,
     Match,
+    MatchEvent,
+    ScorerPress,
     Season,
     SimpleScoreMatchStatistic,
 )
@@ -54,6 +56,11 @@ DEFER = (
     "stage__division__season__live_stream_thumbnail_image",
 )
 
+#: A press that takes longer than this to arrive is late: the overlay does not
+#: announce it, it is not counted unasked over a score kept elsewhere, and the
+#: ops desk is told when it leaves the live score different from the result.
+LATE = datetime.timedelta(seconds=30)
+
 
 def _with_related(queryset):
     return queryset.select_related(*SELECT_RELATED).defer(*DEFER)
@@ -70,6 +77,21 @@ class Slot:
     total: int = 0
     open: bool = False
     is_byes: bool = False
+
+
+@dataclasses.dataclass(frozen=True)
+class LiveScore:
+    """
+    What the ops desk is told of a match's live score, beside its result.
+    ``updated_at`` is when the last press for the match arrived, if any did.
+    ``late`` is for a match with a result that late scores now disagree with;
+    otherwise the match has no result, and the score may be offered as one.
+    """
+
+    home: int
+    away: int
+    updated_at: datetime.datetime | None
+    late: bool
 
 
 @dataclasses.dataclass
@@ -225,6 +247,55 @@ def day_matches(season, day):
     )
 
 
+def _latest(queryset, field):
+    """The latest ``field`` of the rows of ``queryset`` for the outer match."""
+    rows = queryset.filter(match=OuterRef("pk")).order_by().values("match")
+    return Subquery(rows.annotate(latest=Max(field)).values("latest"))
+
+
+def with_live_score(queryset):
+    """
+    Annotate each match with what ``live_score`` reads, so that it makes no
+    query of its own. ``score_updated_at`` is when the last press arrived. An
+    event stands for a press that had no id. One made by a press with an id
+    has the time the press was made, which is never after it arrived.
+    """
+    return queryset.annotate(
+        score_updated_at=Greatest(
+            _latest(ScorerPress.objects, "received_at"),
+            _latest(MatchEvent.objects, "recorded_at"),
+        ),
+        has_late_scores=Exists(
+            ScorerPress.objects.filter(
+                match=OuterRef("pk"),
+                kind__in=(ScorerPress.Kind.SCORE, ScorerPress.Kind.UNDO),
+                outcome=ScorerPress.Outcome.RECORDED,
+                received_at__gt=F("made_at") + LATE,
+            )
+        ),
+    )
+
+
+def live_score(match):
+    """
+    The ``LiveScore`` of a match annotated by ``with_result_state`` and
+    ``with_live_score``, or ``None`` when there is nothing to say: no live
+    score was kept, or the match has a result that no late score disputes.
+    """
+    progress = (match.home_team_progress_score, match.away_team_progress_score)
+    if match.is_bye or progress == (None, None):
+        return None
+    home, away = (score or 0 for score in progress)
+    if match.has_result and (
+        match.is_forfeit
+        or match.is_washout
+        or not match.has_late_scores
+        or (home, away) == (match.home_team_score, match.away_team_score)
+    ):
+        return None
+    return LiveScore(home, away, match.score_updated_at, late=match.has_result)
+
+
 def _slot_state(matches):
     entered = sum(1 for m in matches if m.has_result)
     if entered == len(matches):
@@ -238,7 +309,8 @@ def day_results(season, day):
     timed = {}
     unscheduled = []
     byes = []
-    for match in day_matches(season, day):
+    for match in with_live_score(day_matches(season, day)):
+        match.compops_live = live_score(match)
         if match.is_bye:
             byes.append(match)
         elif match.time is None:
