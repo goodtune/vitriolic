@@ -178,6 +178,25 @@ class WhoScoredTests(ScoreboardFixture):
             body,
         )
 
+    def test_page_has_the_teams_players_before_there_is_a_score(self):
+        with self.login(self.scorer):
+            self.get_check_200("compops:scorer", **self.kw)
+        for element in (
+            # Hidden until the page's script has a score to ask about.
+            '<p class="sc-who" data-who="" style="display: none">'
+            '<span class="sc-who-none">Scorer not named</span>'
+            '<button class="sc-link" type="button" data-pick="home">Who scored?</button>'
+            "</p>",
+            '<button class="sc-player" type="submit">7 Jo Bloggs</button>',
+            '<button class="sc-player" type="submit">9 Sam Smith</button>',
+        ):
+            with self.subTest(element):
+                self.assertResponseContains(element)
+        # New Zealand has nobody to name.
+        self.assertResponseNotContains(
+            '<button class="sc-link" type="button" data-pick="away">Who scored?</button>'
+        )
+
     def test_team_with_no_players_is_not_asked(self):
         body = self.press("scorer-score", side="away", step="up")
         self.assertNotIn("datastar-patch-signals", body)

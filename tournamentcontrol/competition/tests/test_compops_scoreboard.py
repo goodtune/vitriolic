@@ -713,7 +713,7 @@ class ScorerTests(ScoreboardFixture):
             f' data-user="{self.scorer.pk}"',
             f' data-presses-url="{url}"',
             f' data-last-event="{event.pk}"',
-            f' data-events="[[{event.pk}, null]]"',
+            f' data-events="[[{event.pk}, null, null, null]]"',
             ' data-paper-minutes="9"',
             f' data-login-url="{sign_in}"',
             f'/scorer.js?v={release}"',

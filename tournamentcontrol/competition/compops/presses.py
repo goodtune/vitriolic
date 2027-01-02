@@ -182,8 +182,9 @@ def known(match):
     """
     What a scorer's page is told of ``match``, so that its script can tell a
     press of its own that the score already counts from one still to be
-    counted: the last ``event``; each side's live ``scores``, oldest first,
-    as ``[event, press or None]``; and the ids of the ``presses`` answered.
+    counted, and who is named for a score: the last ``event``; each side's
+    live ``scores``, oldest first, as ``[event, press or None, player or None,
+    the player's name or None]``; and the ids of the ``presses`` answered.
     """
     answered = list(
         ScorerPress.objects.filter(match=match).values_list("pk", "kind", "event")
@@ -191,8 +192,11 @@ def known(match):
     made_by = {event: str(pk) for pk, kind, event in answered if kind == Kind.SCORE}
     scores = {side: [] for side in MatchEvent.Side.values}
     live = match.events.live().filter(kind=MatchEvent.Kind.SCORE)
-    for pk, side in live.order_by("recorded_at", "pk").values_list("pk", "side"):
-        scores[side].append([pk, made_by.get(pk)])
+    for pk, side, player, first_name, last_name in live.order_by(
+        "recorded_at", "pk"
+    ).values_list("pk", "side", "player", "player__first_name", "player__last_name"):
+        named = (str(player), f"{first_name} {last_name}") if player else (None, None)
+        scores[side].append([pk, made_by.get(pk), *named])
     return {
         "event": match.events.order_by("-pk").values_list("pk", flat=True).first(),
         "scores": scores,

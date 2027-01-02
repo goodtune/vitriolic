@@ -13,6 +13,9 @@
  * it (the waiting scores, a clock started offline) is drawn again each time.
  * What it has to say goes in #sc-waiting, which no update touches.
  *
+ * A score can be named before it is sent ("Who scored?"). The name is a press
+ * of its own, sent after the score's and dropped if the score is taken off.
+ *
  * Nobody is named in what is stored: a press holds the keys of its match, its
  * user and its player, and a label of the ground and the time.
  */
@@ -28,8 +31,6 @@
   var LONGEST_WAIT = 30000;
   // Presses older than this are not sent without asking.
   var OLD = 12 * 60 * 60 * 1000;
-  // A score is asked about ("Who scored?") only while it is news.
-  var NEWS = 30000;
   // The most presses in one request.
   var BATCH = 50;
 
@@ -275,12 +276,26 @@
     return Math.max(0, score);
   }
 
+  // Whether a press, a "−" or a name, is about a score: by the press that made
+  // the score, or by its event.
+  function isAbout(press, score) {
+    return Boolean(
+      (press.event && press.event === score.event) ||
+        (press.press && press.press === score.press)
+    );
+  }
+
+  // How a press says which score it is about.
+  function aboutScore(score) {
+    return score.event ? { event: score.event } : { press: score.press };
+  }
+
   // The scores of a side that "−" could take off, the latest last: those the
   // server has, then those of this phone that the page's copy leaves out.
   function standing(match, side) {
     var local = match.recent.concat(match.pending);
     var scores = match.events[side].map(function (pair) {
-      return { event: pair[0], press: pair[1] };
+      return { event: pair[0], press: pair[1], player: pair[2], name: pair[3] };
     });
     local.forEach(function (press) {
       if (press.kind === "score" && press.side === side) {
@@ -289,19 +304,33 @@
     });
     return scores.filter(function (score) {
       return !local.some(function (press) {
-        return (
-          press.kind === "undo" &&
-          ((press.event && press.event === score.event) ||
-            (press.press && press.press === score.press))
-        );
+        return press.kind === "undo" && isAbout(press, score);
       });
     });
   }
 
-  // --- a press --------------------------------------------------------
+  // --- who scored -----------------------------------------------------
 
-  // The score to ask about once the server has it.
-  var askFor = null;
+  // The score being asked about, with its side, or null. The question is
+  // shown by the page's pick signal, which is the side while this script asks.
+  var picking = null;
+
+  function pick(side, score) {
+    picking = score ? { side: side, event: score.event, press: score.press } : null;
+    tell(document.body, "compops-pick", score ? side : 0);
+  }
+
+  // Forget the names of a score that are still waiting: it is named again, or
+  // it is taken off.
+  function forgetNames(match, score) {
+    match.pending.forEach(function (press) {
+      if (press.kind === "player" && isAbout(press, score)) {
+        drop(press);
+      }
+    });
+  }
+
+  // --- a press --------------------------------------------------------
 
   function make(match, kind, more) {
     var last = inOrder().pop();
@@ -331,17 +360,15 @@
     var side = form.dataset.side;
     if (kind === "score") {
       var score = make(match, kind, { side: side });
-      askFor = asking(match.match) ? score : null;
+      // A team with no players has no question on the page.
+      if (asking(match.match) && document.getElementById("sc-pick-" + side)) {
+        pick(side, { event: null, press: score.id });
+      }
     } else if (kind === "undo") {
       var latest = standing(match, side).pop();
       if (latest) {
-        make(
-          match,
-          kind,
-          latest.event
-            ? { side: side, event: latest.event }
-            : { side: side, press: latest.press }
-        );
+        forgetNames(match, latest);
+        make(match, kind, Object.assign({ side: side }, aboutScore(latest)));
       } else if (shown(match, side) > 0) {
         // A score kept before the event log has no event to name.
         make(match, kind, { side: side });
@@ -351,12 +378,24 @@
         make(match, kind, {});
       }
     } else if (kind === "player") {
-      make(match, kind, {
-        side: side,
-        event: Number(form.dataset.event),
-        player: form.querySelector("input[name=player]").value || null,
-      });
-      tell(document.body, "compops-pick", 0);
+      // The question closes when its score is no longer the latest (drawSide),
+      // so the answer is about the latest.
+      var scored = standing(match, side).pop();
+      if (scored) {
+        forgetNames(match, scored);
+        make(
+          match,
+          kind,
+          Object.assign(
+            {
+              side: side,
+              player: form.querySelector("input[name=player]").value || null,
+            },
+            aboutScore(scored)
+          )
+        );
+      }
+      pick(side, null);
     }
     draw();
     // A press waits with the others while the page waits to try again after a
@@ -791,52 +830,67 @@
     if (undo && undo.disabled !== (score === 0)) {
       undo.disabled = score === 0;
     }
-    // "Who scored?" is about the latest score the server has. It is not the
-    // team's latest while this phone has changed the score since.
-    var ahead = match.recent.concat(match.pending).some(function (press) {
-      return press.side === side && (press.kind === "score" || press.kind === "undo");
-    });
-    section.classList.toggle("sc-ahead", ahead);
-    var events = match.events[side];
-    var latest = events.length ? events[events.length - 1] : null;
-    var pick = document.getElementById("sc-pick-" + side);
+    drawWho(match, side, section);
+  }
+
+  // Who scored the team's latest score, whether the server has it yet or not.
+  function drawWho(match, side, section) {
+    var latest = standing(match, side).pop();
+    if (picking && picking.side === side && !(latest && isAbout(picking, latest))) {
+      pick(side, null);
+    }
+    var question = document.getElementById("sc-pick-" + side);
     var who = section.querySelector(".sc-who");
-    if (!latest || !pick || !who) {
+    if (!question || !who) {
       return;
     }
-    if (askFor && askFor.id === latest[1]) {
-      if (!ahead && now() - askFor.at < NEWS) {
-        tell(document.body, "compops-pick", latest[0]);
-      }
-      askFor = null;
+    who.style.display = latest ? "" : "none";
+    if (!latest) {
+      return;
     }
-    // A name that is waiting is shown from the page's own list of players.
-    var name = who.dataset.who;
+    var player = latest.player || null;
     match.recent.concat(match.pending).forEach(function (press) {
-      if (press.kind === "player" && press.event === latest[0]) {
-        name = "";
-        pick.querySelectorAll("input[name=player]").forEach(function (input) {
-          if (press.player && input.value === press.player) {
-            name = input.form.querySelector("button").textContent;
-          }
-        });
+      if (press.kind === "player" && isAbout(press, latest)) {
+        player = press.player;
       }
+    });
+    // A name is the page's own; one who has left the team has no button.
+    var name = player && player === latest.player ? latest.name : "";
+    question.querySelectorAll("input[name=player]").forEach(function (input) {
+      var button = input.form.querySelector("button");
+      var chosen = Boolean(player) && input.value === player;
+      if (chosen) {
+        name = button.textContent;
+      }
+      button.classList.toggle("on", chosen);
     });
     var words = who.firstElementChild;
     setText(words, name || "Scorer not named");
     words.className = name ? "sc-who-name" : "sc-who-none";
+    setText(who.querySelector("button"), name ? "Change" : "Who scored?");
+  }
+
+  // A name goes with its score, so names are counted only when alone.
+  function counted(presses) {
+    var others = presses.filter(function (press) {
+      return press.kind !== "player";
+    });
+    return others.length ? others : presses;
   }
 
   function count(presses) {
-    var scores = presses.every(function (press) {
-      return press.kind === "score";
-    });
-    var many = presses.length !== 1;
-    return presses.length + (scores ? " score" : " change") + (many ? "s" : "");
+    var found = counted(presses);
+    var all = function (kind) {
+      return found.every(function (press) {
+        return press.kind === kind;
+      });
+    };
+    var what = all("score") ? " score" : all("player") ? " name" : " change";
+    return found.length + what + (found.length !== 1 ? "s" : "");
   }
 
   function are(presses) {
-    return presses.length === 1 ? " is " : " are ";
+    return counted(presses).length === 1 ? " is " : " are ";
   }
 
   // " for Field 1, Fri 1 Jan, 10:00", unless that is the match on the page.
@@ -982,7 +1036,7 @@
     var where = match && match.url === press.url ? "" : " (" + press.label + ")";
     var text =
       what + where + ": " + press.refused.reason +
-      (press.kind === "player"
+      (press.kind === "player" && press.refused.code !== "unknown-score"
         ? " The score still counts, and the name can be added in the admin."
         : "");
     if (press.refused.code === "id-used") {
@@ -1186,6 +1240,22 @@
     setAsking(match, !asking(match));
     draw();
   });
+
+  // "Who scored?" and "Skip", in the capture phase, before Datastar's own
+  // handler asks about the latest score that the server has.
+  document.addEventListener(
+    "click",
+    function (event) {
+      var button = event.target.closest("#scorer [data-pick]");
+      var match = button && board();
+      if (match) {
+        event.stopImmediatePropagation();
+        var side = button.dataset.pick;
+        pick(side, side ? standing(match, side).pop() : null);
+      }
+    },
+    true
+  );
 
   // In the capture phase, before Datastar's own handler sends the form.
   document.addEventListener(
